@@ -17,7 +17,7 @@ The project is under active development. Start with the local examples, then ass
 
 ## Quick start
 
-Requires **Go 1.25 or later**. SQLite support uses the pure-Go `modernc.org/sqlite` driver.
+Requires **Go 1.26.6 or later**. SQLite support uses `github.com/liustack/sqlite`.
 
 ```bash
 git clone https://github.com/herlanai/omnix.git
@@ -136,6 +136,7 @@ Run each command from the repository root.
 | Command | Demonstrates |
 | --- | --- |
 | `go run ./examples/tutorial` | Events, projections, and goal-tool validation |
+| `go run ./examples/harness` | [Offline example](examples/harness/main.go) with a rate-limit retry, parallel lookups and a model switch |
 | `go run ./examples/agent_loop` | Model requests, tool execution, and turn completion with a scripted adapter |
 | `go run ./examples/usage` | SDK components and JSONL persistence |
 | `go run ./examples/todo` | Todo writes and derived state |
@@ -146,6 +147,24 @@ Run each command from the repository root.
 | `go run ./examples/chat` | Live DeepSeek streaming; requires an API key |
 
 ## Performance
+
+### Local agent turns in a growing session
+
+The [benchmark](pkg/agent/benchmark_test.go) seeds a streamed history in groups of one user message, 98 text chunks and one assistant message. After one warmup turn, it measures 1,000 successive turns from `Run` through `WhenIdle`. Values are medians of five runs on Apple M2 Max, macOS arm64, Go 1.26.6. To reproduce the baseline, copy the same benchmark file into commit `54763b1`.
+
+The read-only offline adapter measures scheduling, history construction and event writes. Initial replay, payload encoding, network latency, model inference and external tools are excluded. Log growth and garbage collection affect timings across sizes.
+
+| Initial events | Baseline/turn | Current/turn | Speedup | Bytes allocated/turn |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 346.960 µs | 7.531 µs | 46× | 1,452,866 → 9,958 |
+| 10,000 | 969.614 µs | 7.866 µs | 123× | 3,213,077 → 10,722 |
+| 100,000 | 4,722.720 µs | 5.650 µs | 836× | 20,901,355 → 16,088 |
+
+```sh
+go test ./pkg/agent -run '^$' -bench '^BenchmarkAgentLongSession$' -benchtime=1000x -benchmem -count=5
+```
+
+### Events and projections
 
 Recent work reduces allocation in event dispatch, uses merged intervals for visible-history filtering, and removes reflection from incremental preset comparison. Local measurements below are medians of three runs on an Apple M5, macOS arm64, with Go 1.26.2.
 
@@ -180,9 +199,9 @@ Tests include local HTTP/SSE mock servers; the test environment must allow loopb
 
 ## Implementation scope
 
-The built-in model adapter targets DeepSeek. Other providers implement `llm.LLMAdapter`; the adapter passed to the constructor handles requests, and `AgentOptions.Provider` does not provide runtime provider routing.
+The built-in model adapter targets DeepSeek. Register additional `llm.LLMAdapter` implementations with `RegisterProvider` and switch future steps with `SelectModel`. See the [agent guide](docs/en/agent.md).
 
-MCP network transports, complete inbox steering, and automatic orchestration of compaction and retry policies still require further integration. Sandbox enforcement varies by backend, and the Windows implementation contains incomplete enforcement paths. Review the relevant package before relying on it in a deployment.
+The host supplies MCP network transports and opts into retries, compaction and concurrent tools. Sandbox enforcement varies by backend, and the Windows implementation contains incomplete enforcement paths. Review the relevant package before relying on it in a deployment.
 
 See [SDK execution behavior and integration boundaries](docs/en/agent.md) for details.
 

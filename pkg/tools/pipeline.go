@@ -41,6 +41,9 @@ type Tool struct {
 	// TimeoutMs is a cooperative time budget; zero is unlimited. Tools must honor ctx, and deadline
 	// expiry maps to TOOL_TIMEOUT.
 	TimeoutMs int
+	// ParallelSafe allows concurrent invocations with other marked tools.
+	// The pipeline's middleware must also support concurrent use.
+	ParallelSafe bool
 	// Execute is the tool implementation.
 	Execute ToolExecuteFunc
 }
@@ -96,6 +99,7 @@ type Pipeline struct {
 	// SetPooled(true) selects the pooled Run path.
 	pooled     bool
 	registered map[string]*Tool
+	version    uint64
 }
 
 // SetPooled enables opt-in ExecContext and Meta-map reuse to reduce allocations. Results remain
@@ -188,13 +192,18 @@ func executeInner(tool *Tool) waterfall.Handler[ExecContext] {
 	}
 }
 
-// WithTool copies the pipeline and appends the tool's execute stage.
+// ToolVersion changes on each registration, including replacements.
+func (p *Pipeline) ToolVersion() uint64 { return p.version }
+
+// WithTool registers a definition. Treat it as immutable after registration.
+// Re-register changes between runs to refresh the model's schema cache.
 func (p *Pipeline) WithTool(tool *Tool) *Pipeline {
 	if p.registered == nil {
 		p.registered = make(map[string]*Tool)
 	}
 	if tool != nil {
 		p.registered[tool.Name] = tool
+		p.version++
 	}
 	return p
 }

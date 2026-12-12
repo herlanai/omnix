@@ -29,7 +29,7 @@ Bounded turn queue -> single worker -> turn/start + user/message
                        Record results; next step
 ```
 
-[`runTurn` 和 `runStep`](../../pkg/agent/agent.go) 实现上述流程。工作协程串行处理已接受的轮次；每一步从会话历史构造模型消息，调用适配器，收集流式文本、推理和工具调用，再按返回顺序执行工具。包含工具调用的步骤会进入下一次模型请求。成功结束时，当前实现记录的轮次结束原因是 `finished`。
+[Agent 循环](../../pkg/agent/agent.go)串行处理轮次。每步固定模型路由，接收输入，组装历史，处理流式响应并执行工具。显式标记安全的工具可并发执行。下一步按请求顺序接收结果以及追加的指令。
 
 `Run` 只报告是否入队成功，`WhenIdle` 等待当前忙碌阶段结束，两者均不返回模型答案。输出和执行错误从事件日志读取，生命周期及取消用法见 [Agent 指南](agent.md)。
 
@@ -70,13 +70,13 @@ func main() {
 
 嵌套切片和指针仍可能共享。应将返回的事件载荷和投影按只读数据使用，修改前自行复制。单独使用 `IncrementalFolder` 时由调用方同步；`SessionLog` 使用互斥锁保护自身的追加和投影操作。
 
-增量投影优化的是上述投影 API。当前 Agent 构造模型请求时仍调用 `log.Events()` 并重建模型消息，因此启用投影不会消除 Agent 循环中的全部历史处理开销。
+Agent 通过 `EventsAfter` 单独增量维护模型历史，遇到替换事件或延迟到达的结果时重建。DeepSeek 和实现 `llm.ReadOnlyAdapter` 且 `ReadOnlyRequests()` 返回 true 的适配器共享只读历史与工具定义，其他适配器收到独立副本。更新工具后，在两次运行之间通过 `WithTool` 重新注册以刷新缓存。
 
 ## 可见历史与压缩
 
 [`SurfaceOp`](../../pkg/session/surface.go) 表示读取时对一个序号区间进行替换。[`EffectiveEvents`](../../pkg/session/fold.go) 过滤被隐藏事件，同时保持输入顺序。实现会合并替换区间并查询区间，避免为每个序号值分配条目，尤其避免展开稀疏日志中并不存在的序号。
 
-这会改变可见对话，而不改写原始事件切片。[压缩包](../../pkg/compaction) 提供独立的辅助能力，Agent 构造函数不会自动安排或安装压缩。应用决定何时压缩、保留哪些上下文，以及如何持久化产生的事件。
+调用 `SetCompactor` 后，Agent 在每一步前检查估算预算。审计视图保留追加顺序，模型请求通过 `ConversationEvents` 将摘要放回被替换的历史位置。
 
 ## 模块职责
 
@@ -89,7 +89,7 @@ func main() {
 | 宿主策略 | [`approval`](../../pkg/approval)、[`sandbox`](../../pkg/sandbox)、[`credentials`](../../pkg/credentials) | 审批、执行约束、凭证访问 |
 | 编排 | [`workflow`](../../pkg/workflow)、[`subagent`](../../pkg/subagent)、[`mcp`](../../pkg/mcp) | 编排和可注入的集成接口 |
 
-包存在不代表它已经在 Agent 循环中启用。例如，`mcp.Transport` 需要由宿主提供，持久化需要显式接线，审批中间件需要挂到实际执行路径。模型请求由传给 `NewAgent` 的适配器处理；`AgentOptions.Provider` 不实现动态 Provider 路由。
+宿主提供 MCP 传输、持久化和审批中间件。使用 `RegisterProvider` 注册额外模型路由，通过 `SelectModel` 切换后续步骤。
 
 ## 状态与生命周期边界
 

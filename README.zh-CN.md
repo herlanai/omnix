@@ -17,7 +17,7 @@ omnix 将 Agent 执行循环、工具调用和可重放的会话状态放在同�
 
 ## 快速开始
 
-需要 **Go 1.25 或更新版本**。SQLite 支持使用纯 Go 的 `modernc.org/sqlite` 驱动。
+需要 **Go 1.26.6 或更新版本**。SQLite 使用 `github.com/liustack/sqlite` 驱动。
 
 ```bash
 git clone https://github.com/herlanai/omnix.git
@@ -136,6 +136,7 @@ Agent turn / step loop <----> LLM adapter
 | 命令 | 内容 |
 | --- | --- |
 | `go run ./examples/tutorial` | 事件、投影与目标工具校验 |
+| `go run ./examples/harness` | [离线示例](examples/harness/main.go)演示限流重试、并发查询、切换模型与汇总结果 |
 | `go run ./examples/agent_loop` | 使用脚本化适配器完成模型请求、工具执行和轮次结束 |
 | `go run ./examples/usage` | SDK 组件与 JSONL 持久化 |
 | `go run ./examples/todo` | 待办写入与状态派生 |
@@ -146,6 +147,24 @@ Agent turn / step loop <----> LLM adapter
 | `go run ./examples/chat` | DeepSeek 流式对话，需要 API Key |
 
 ## 性能
+
+### 长会话中的本地 Agent 循环
+
+[基准代码](pkg/agent/benchmark_test.go)先生成流式历史，每组包含一条用户消息、98 个文本分片和一条助手消息。预热一轮后，连续执行 1,000 次 `Run` 到 `WhenIdle`，期间会话持续增长。下表是 Apple M2 Max、macOS arm64、Go 1.26.6 上五次测试的中位数。基线为提交 `54763b1`，将同一份基准文件复制到该版本即可对比。
+
+测试使用只读离线适配器，覆盖调度、历史构建和事件写入。未计入首次历史加载、请求编码、网络、模型推理或外部工具。日志扩容与垃圾回收会影响不同规模的耗时。
+
+| 初始事件数 | 原耗时/轮 | 新耗时/轮 | 加速 | 分配字节/轮 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 346.960 µs | 7.531 µs | 46× | 1,452,866 → 9,958 |
+| 10,000 | 969.614 µs | 7.866 µs | 123× | 3,213,077 → 10,722 |
+| 100,000 | 4,722.720 µs | 5.650 µs | 836× | 20,901,355 → 16,088 |
+
+```sh
+go test ./pkg/agent -run '^$' -bench '^BenchmarkAgentLongSession$' -benchtime=1000x -benchmem -count=5
+```
+
+### 事件与投影
 
 近期优化减少了事件分发的内存分配，使用合并区间过滤可见历史，并去掉了增量预设比较中的反射。以下为 Apple M5、macOS arm64、Go 1.26.2 环境中三次测试的中位数。
 
@@ -180,9 +199,9 @@ go test -race ./...
 
 ## 当前实现范围
 
-内置模型适配器面向 DeepSeek，其他模型服务需要实现 `llm.LLMAdapter`。实际请求由构造 Agent 时传入的适配器处理，`AgentOptions.Provider` 尚不提供运行时 Provider 路由。
+内置模型适配器面向 DeepSeek，其他模型服务需要实现 `llm.LLMAdapter`。通过 `RegisterProvider` 注册适配器，使用 `SelectModel` 切换后续步骤的模型。详见 [Agent 配置](docs/zh-CN/agent.md)。
 
-MCP 网络传输、完整的 Inbox steering，以及压缩和重试策略的自动装配仍需进一步集成。沙箱约束能力因后端而异，Windows 实现仍有未完成的约束路径；部署前应核对对应包的实现。
+宿主提供 MCP 网络传输，按需启用重试、历史压缩与工具并发。沙箱约束能力因后端而异，Windows 实现仍有未完成的约束路径；部署前应核对对应包的实现。
 
 详细行为见 [SDK 执行链路与集成边界](docs/zh-CN/agent.md)。
 

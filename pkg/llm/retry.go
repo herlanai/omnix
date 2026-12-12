@@ -67,9 +67,25 @@ func (m *RetryMiddleware) Name() string { return m.inner.Name() }
 func (m *RetryMiddleware) Chat(ctx context.Context, req ChatRequest, cb func(StreamChunk)) (Usage, error) {
 	var lastErr error
 	for attempt := 1; attempt <= m.cfg.MaxAttempts; attempt++ {
-		usage, err := m.inner.Chat(ctx, req, cb)
+		if err := ctx.Err(); err != nil {
+			return Usage{}, err
+		}
+		// A second stream cannot undo already published text, reasoning or calls.
+		emitted := false
+		usage, err := m.inner.Chat(ctx, req, func(c StreamChunk) {
+			emitted = true
+			if cb != nil {
+				cb(c)
+			}
+		})
 		if err == nil {
 			return usage, nil
+		}
+		if ctx.Err() != nil {
+			return usage, ctx.Err()
+		}
+		if emitted {
+			return usage, err
 		}
 		lastErr = err
 		f := ClassifyLlmError(err)
@@ -112,5 +128,5 @@ func (m *RetryMiddleware) computeBackoff(attempt int) time.Duration {
 	if ms < 0 {
 		ms = 0
 	}
-	return time.Duration(ms)
+	return min(time.Duration(ms), m.cfg.MaxBackoff)
 }

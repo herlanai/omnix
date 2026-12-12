@@ -4,6 +4,8 @@ package agent
 
 import (
 	"time"
+
+	"github.com/herlanai/omnix/pkg/llm"
 )
 
 // AgentOptions configures agent creation, matching upstream AgentOptions.
@@ -13,7 +15,7 @@ type AgentOptions struct {
 	// Provider names a registered adapter route; empty uses the adapter default.
 	Provider string `json:"provider,omitempty"`
 
-	// Model is interpreted by the selected provider; empty uses its default model.
+	// Model is interpreted by the selected provider; empty defaults to deepseek-chat.
 	Model string `json:"model,omitempty"`
 
 	// ReasoningEffort is provider/model-specific; empty uses adapter defaults.
@@ -21,6 +23,21 @@ type AgentOptions struct {
 
 	// MaxTokens limits output tokens per model request; zero uses the adapter default.
 	MaxTokens int `json:"maxTokens,omitempty"`
+
+	// MaxSteps limits model steps per turn. Zero keeps the unlimited default.
+	MaxSteps int `json:"maxSteps,omitempty"`
+
+	// MaxToolCallsPerStep rejects oversized batches before any tools run.
+	MaxToolCallsPerStep int `json:"maxToolCallsPerStep,omitempty"`
+
+	// MaxToolResultRunes caps each model-facing result. The full log is preserved.
+	MaxToolResultRunes int `json:"maxToolResultRunes,omitempty"`
+
+	// MaxParallelToolCalls limits concurrent ParallelSafe tools. Zero or one is serial.
+	MaxParallelToolCalls int `json:"maxParallelToolCalls,omitempty"`
+
+	// Retry enables bounded retries before the first stream output.
+	Retry *llm.RetryConfig `json:"retry,omitempty"`
 
 	// DefaultTimeout is the per-run timeout; zero disables the timeout.
 	DefaultTimeout time.Duration `json:"defaultTimeout,omitempty"`

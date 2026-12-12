@@ -208,7 +208,8 @@ func (AgentErrorData) EventType() EventType { return EventAgentError }
 
 // AgentPreStepData marks preprocessing before entering a step.
 type AgentPreStepData struct {
-	Blocked bool `json:"blocked,omitempty"`
+	StartsRequestSeries bool `json:"startsRequestSeries,omitempty"`
+	Blocked             bool `json:"blocked,omitempty"`
 }
 
 func (AgentPreStepData) EventType() EventType { return EventAgentPreStep }
@@ -244,6 +245,7 @@ type InboxSplicedData struct {
 	Start        int         `json:"start"`
 	RemovedCount int         `json:"removedCount,omitempty"`
 	Inserted     []string    `json:"inserted"`
+	Sources      []string    `json:"sources,omitempty"`
 	Outcome      string      `json:"outcome,omitempty"`
 }
 
@@ -610,8 +612,10 @@ func (LLMErrorData) EventType() EventType { return EventLLMError }
 
 // LLMDoneData records model completion and token usage.
 type LLMDoneData struct {
-	PromptTokens     int `json:"promptTokens"`
-	CompletionTokens int `json:"completionTokens"`
+	PromptTokens          int `json:"promptTokens"`
+	CompletionTokens      int `json:"completionTokens"`
+	PromptCacheHitTokens  int `json:"promptCacheHitTokens,omitempty"`
+	PromptCacheMissTokens int `json:"promptCacheMissTokens,omitempty"`
 }
 
 func (LLMDoneData) EventType() EventType { return EventLLMDone }
@@ -1005,6 +1009,25 @@ func (sl *SessionLog) Events() []SessionEvent {
 	out := make([]SessionEvent, len(sl.events))
 	copy(out, sl.events)
 	return out
+}
+
+// EventsAfter returns a detached suffix after the last consumed sequence.
+// The append-only log assigns contiguous sequence numbers starting at one.
+func (sl *SessionLog) EventsAfter(seq uint64) []SessionEvent {
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	if seq >= sl.seq {
+		return nil
+	}
+	return append([]SessionEvent(nil), sl.events[seq:]...)
+}
+
+// HasToolCall reports whether the session already owns this call ID.
+func (sl *SessionLog) HasToolCall(id string) bool {
+	sl.mu.Lock()
+	defer sl.mu.Unlock()
+	_, ok := sl.state.toolCalls[id]
+	return ok
 }
 
 // Len returns the number of events.

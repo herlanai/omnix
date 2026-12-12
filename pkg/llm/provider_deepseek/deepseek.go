@@ -196,6 +196,9 @@ func (d *DeepSeek) Transport() *http.Transport { return d.transport }
 // HTTPClient returns the active client for inspection or testing.
 func (d *DeepSeek) HTTPClient() *http.Client { return d.client }
 
+// ReadOnlyRequests permits the agent to reuse immutable message prefixes.
+func (d *DeepSeek) ReadOnlyRequests() bool { return true }
+
 // Name implements llm.LLMAdapter.
 func (d *DeepSeek) Name() string {
 	return "deepseek"
@@ -396,7 +399,7 @@ type sseScanResult struct {
 // caller return promptly even when the scanner is blocked in a network read.
 func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamChunk)) (llm.Usage, error) {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 4096), 1024*1024)
 
 	// Run the blocking scanner separately and deliver lines and completion through
 	// the channel. A buffer of 16 lets scanning run slightly ahead of consumption.
@@ -416,17 +419,25 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 			}
 		}
 		for scanner.Scan() {
-			if !send(sseScanResult{line: scanner.Text()}) {
+			line := scanner.Text()
+			if !send(sseScanResult{line: line}) {
 				return
 			}
-			if strings.TrimSpace(scanner.Text()) == "data: [DONE]" {
+			if strings.TrimSpace(line) == "data: [DONE]" {
 				return
 			}
 		}
 		send(sseScanResult{err: scanner.Err(), done: true})
 	}()
-	pending := map[int]*chatToolCall{}
+	type fragments struct {
+		id         string
+		name, args strings.Builder
+	}
+	pending := map[int]*fragments{}
 	finish := func() error {
+		if err := ctx.Err(); err != nil {
+			return &llm.LlmFailure{Kind: llm.FailOverload, Message: err.Error(), Cause: err}
+		}
 		indexes := make([]int, 0, len(pending))
 		for index := range pending {
 			indexes = append(indexes, index)
@@ -434,7 +445,8 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 		sort.Ints(indexes)
 		calls := make([]*llm.ToolCall, 0, len(indexes))
 		for _, index := range indexes {
-			tc := pending[index]
+			parts := pending[index]
+			tc := chatToolCall{ID: parts.id, Function: chatToolCallFunction{Name: parts.name.String(), Arguments: parts.args.String()}}
 			if tc.ID == "" || tc.Function.Name == "" {
 				return fmt.Errorf("deepseek: incomplete tool call at index %d", index)
 			}
@@ -510,14 +522,14 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 			for _, tc := range delta.ToolCalls {
 				acc := pending[tc.Index]
 				if acc == nil {
-					acc = &chatToolCall{}
+					acc = &fragments{}
 					pending[tc.Index] = acc
 				}
 				if tc.ID != "" {
-					acc.ID = tc.ID
+					acc.id = tc.ID
 				}
-				acc.Function.Name += tc.Function.Name
-				acc.Function.Arguments += tc.Function.Arguments
+				acc.name.WriteString(tc.Function.Name)
+				acc.args.WriteString(tc.Function.Arguments)
 			}
 
 			if cb != nil {

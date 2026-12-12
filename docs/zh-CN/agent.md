@@ -75,7 +75,7 @@ func main() {
 
 [`LLMAdapter`](../../pkg/llm/llm.go) 接口有两个方法：`Name` 和 `Chat`。`Chat` 接收请求，通过回调按顺序交付分片，再返回用量或错误。适配器应顺序调用回调，并在返回前停止使用回调；通过传入的上下文响应取消。
 
-内置网络适配器是 [`provider_deepseek`](../../pkg/llm/provider_deepseek/deepseek.go)。[`examples/chat`](../../examples/chat/main.go) 展示凭证配置和直接请求。其他服务需要自行实现并注入 `LLMAdapter`；设置 `AgentOptions.Provider` 不会切换适配器。
+内置网络适配器是 [`provider_deepseek`](../../pkg/llm/provider_deepseek/deepseek.go)。[`examples/chat`](../../examples/chat/main.go) 展示凭证配置和直接请求。使用 `RegisterProvider(name, adapter)` 注册其他服务。非空的 `AgentOptions.Provider` 必须匹配已注册名称或构造时适配器的 `Name()`，否则该步失败。
 
 `Model`、`MaxTokens` 和 `ReasoningEffort` 会进入请求；模型名为空时，当前默认值是 `deepseek-chat`。[工具流水线](tools.md) 提供模型可见的 schema 和执行查找。在提交任务前完成配置，不要在执行期间修改流水线或工具定义。
 
@@ -112,7 +112,17 @@ func main() {
 
 复用同一日志能让新的执行器读取既有对话，包括工具调用和结果。不要让两个执行器同时驱动同一日志。加载得到的事件切片不会自动成为可运行的 `SessionLog`；存储、恢复、检查点和重启编排由宿主负责。应将返回的事件载荷视为只读。
 
-构造函数不会自动接入重试、provider 路由、压缩、Goal 调度或完整的 Inbox 实时引导驱动。应用需要这些能力时，应显式组合。
+## 多步执行与预算
+
+[离线示例](../../examples/harness/main.go)演示两个模型分工完成一次任务。队列和步骤边界参考 [DeepSeek Harness 的 Agent 循环](https://github.com/deepseek-ai/deepseek-harness/blob/741a7ae1a55f760398cf93ae3fd9dbd97cb07e90/packages/core/agent-loop/src/agent.ts)。
+
+- `Steer(text)` 在下一步追加指令，空闲时唤醒 Agent。`Inject(text)` 仅排队。每个新轮次先领取全部步骤消息，再领取一条轮次消息。队列变化写入日志，`Resume()` 唤醒已恢复日志中的待领取输入。宿主负责保存日志和修复中断时未闭合的轮次。
+- `SetPreStep` 可以改写输入或拒绝执行。拒绝产生 `blocked`，首步改写为空产生 `completed`。`StartsRequestSeries` 从本次输入开始构造新的模型历史，保留原始日志。原始排队内容在钩子之前已写入日志，敏感信息应在提交前脱敏。
+- `SelectModel(&agent.ModelSelection{Provider: "report", Model: "summary"})` 设置后续步骤的路由，传入 nil 恢复构造参数。当前步骤在调用钩子前已锁定路由，重试时保持不变。重建 Agent 时需重新配置路由。
+- `MaxParallelToolCalls` 默认为串行。设置大于 1 的上限后，连续且标记了 `ParallelSafe` 的工具可以并发运行，其他工具单独执行。结果按请求顺序写入。执行函数与全部中间件均需支持并发，具有顺序依赖的工具应保持串行。
+- `MaxSteps` 限制每轮模型步骤数。`MaxToolCallsPerStep` 超限时整批拒绝，两个限制均以 `interrupted` 结束。`MaxToolResultRunes` 按 Unicode 码点限制发给模型的单条结果，日志保留全文。三项默认为零，表示不限。
+- 将 `llm.DefaultRetryConfig()` 的地址传给 `AgentOptions.Retry`，仅在尚未输出任何分片时重试过载或限流错误。默认关闭。查看 `llm/retry`、`llm/error`、`llm/done` 获取重试、失败类型和用量。工具不会自动重试。
+- 通过 `SetCompactor(compaction.New(cfg, nil))` 启用离线摘要。也可显式传入 `&compaction.LLMEngine{Adapter: adapter, Model: model}`，这会把旧对话与工具输入输出发给指定模型并可能产生额外费用。摘要请求独立于主循环的用量统计，失败时保留原上下文。阈值为估算值，最新用户指令和配对的工具交互会受到保护。
 
 ## 验证行为
 

@@ -29,7 +29,7 @@ Bounded turn queue -> single worker -> turn/start + user/message
                        Record results; next step
 ```
 
-[`runTurn` and `runStep`](../../pkg/agent/agent.go) implement this flow. The worker processes accepted turns sequentially. A step builds model messages from the session history, calls the adapter, collects streamed text/reasoning/tool calls, and then executes tool calls in their returned order. A tool-bearing step leads to another model request. Successful completion currently records the `finished` turn-end reason.
+The [agent loop](../../pkg/agent/agent.go) processes turns serially. Each step captures a model route, admits input, assembles history, streams the response and executes tools. Explicitly safe tools may run concurrently. The next step receives results in request order and any steering input.
 
 `Run` reports queue acceptance; `WhenIdle` waits for the current busy period. Neither returns a model answer. Read the event log for output and execution errors. The [agent guide](agent.md) covers lifecycle and cancellation.
 
@@ -70,13 +70,13 @@ Output: `user: Hello`.
 
 Nested slices and pointers can still be shared. Treat returned event payloads and projection data as read-only; create your own copies before mutation. The standalone `IncrementalFolder` requires synchronization by its caller. `SessionLog` protects its own append and projection operations with a mutex.
 
-Incremental projections optimize those projection APIs. The current agent model-request path still calls `log.Events()` and rebuilds model messages; enabling projections does not remove all history processing from the agent loop.
+The agent maintains a separate model history with `EventsAfter`. Replacements and late results trigger a rebuild. DeepSeek and other adapters implementing `llm.ReadOnlyAdapter` with `ReadOnlyRequests() == true` share immutable history and schemas. Other adapters receive detached copies. Re-register updated tools via `WithTool` between runs to invalidate cached schemas.
 
 ## Visible history and compaction
 
 [`SurfaceOp`](../../pkg/session/surface.go) represents a read-time replacement of a sequence interval. [`EffectiveEvents`](../../pkg/session/fold.go) filters hidden events while preserving input order. The implementation merges replacement intervals and searches them instead of allocating one entry for every sequence value, including values absent from a sparse log.
 
-This changes the visible conversation, not the original event slice. The [compaction package](../../pkg/compaction) provides separate compaction helpers; the agent constructor does not schedule or install automatic compaction. Applications decide when to compact, which context must survive, and how to persist the resulting events.
+With `SetCompactor`, the agent checks its estimated budget before each step. The audit view keeps append order. `ConversationEvents` positions the summary at the replaced span for model requests.
 
 ## Package ownership
 
@@ -89,7 +89,7 @@ This changes the visible conversation, not the original event slice. The [compac
 | Host policy | [`approval`](../../pkg/approval), [`sandbox`](../../pkg/sandbox), [`credentials`](../../pkg/credentials) | Approval, execution confinement, credential access |
 | Composition | [`workflow`](../../pkg/workflow), [`subagent`](../../pkg/subagent), [`mcp`](../../pkg/mcp) | Orchestration and pluggable integration interfaces |
 
-A package being present does not activate it in the agent loop. For example, `mcp.Transport` is supplied by the host, persistence is explicitly wired, and approval middleware must be attached to the execution path. The adapter supplied to `NewAgent` handles model requests; `AgentOptions.Provider` does not implement dynamic provider routing.
+The host supplies MCP transports, persistence and approval middleware. Register additional model routes with `RegisterProvider` and switch future steps with `SelectModel`.
 
 ## State and lifetime boundaries
 

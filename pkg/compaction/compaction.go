@@ -9,8 +9,11 @@ package compaction
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/herlanai/omnix/pkg/session"
 )
@@ -64,7 +67,13 @@ func tokenEstimate(ev session.SessionEvent) int {
 	case session.UserMessageData:
 		text = d.Content
 	case session.AssistantMessageData:
-		text = d.Content
+		return (utf8.RuneCountInString(d.Content)+utf8.RuneCountInString(d.Reasoning))/2 + 1
+	case session.ToolCallData:
+		return (utf8.RuneCount(d.Input)+utf8.RuneCountInString(d.Tool))/2 + 1
+	case session.ToolResultData:
+		text = d.Output
+	case session.ToolErrorData:
+		text = d.Error
 	case session.SessionTitleData:
 		text = d.Title
 	case session.InjectionContextData:
@@ -72,7 +81,7 @@ func tokenEstimate(ev session.SessionEvent) int {
 	default:
 		return 0
 	}
-	runes := len([]rune(text))
+	runes := utf8.RuneCountInString(text)
 	return runes/2 + 1 // Approximate Chinese token density.
 }
 
@@ -90,7 +99,7 @@ func ShouldCompact(events []session.SessionEvent, maxTokens int) bool {
 	if maxTokens <= 0 {
 		return false
 	}
-	return EstimateTokens(events) > maxTokens
+	return EstimateTokens(session.EffectiveEvents(events)) > maxTokens
 }
 
 // ============================================================================
@@ -131,39 +140,72 @@ func (c *Compactor) ShouldCompact(events []session.SessionEvent) bool {
 	return ShouldCompact(events, c.cfg.MaxTokens)
 }
 
-// Compact summarizes the oldest events while preserving KeepTail recent messages.
-// It appends an assistant summary with SurfaceOp replacing that range and returns
-// the resulting event list.
+// OverBudget checks an incremental estimate of the visible history.
+func (c *Compactor) OverBudget(tokens int) bool { return tokens > c.cfg.MaxTokens }
+
+// ErrNoPrefix indicates that all meaningful history is still in the protected tail.
+var ErrNoPrefix = errors.New("compaction: no safe prefix")
+
+// Compact summarizes visible history only. KeepTail counts actual messages,
+// ignoring stream chunks, status events and other bookkeeping.
 func (c *Compactor) Compact(ctx context.Context, events []session.SessionEvent) (Result, error) {
-	if len(events) == 0 {
-		return Result{}, fmt.Errorf("compaction: empty events")
-	}
-	if !c.ShouldCompact(events) {
+	visible := session.EffectiveEvents(events)
+	if !c.OverBudget(EstimateTokens(visible)) {
 		return Result{}, fmt.Errorf("compaction: below token threshold, no need to compact")
 	}
-
-	// Find the replacement boundary while retaining KeepTail recent user/assistant messages.
-	keepTail := c.cfg.KeepTail * 2 // Approximate each exchange as a user question and assistant answer.
-	if keepTail >= len(events) {
-		keepTail = len(events) - 1
-		if keepTail < 1 {
-			keepTail = 0
+	cut := len(visible)
+	remaining := c.cfg.KeepTail
+	// Preserve the latest user instruction even in long tool loops.
+	foundUser := false
+	for cut > 0 && (remaining > 0 || !foundUser) {
+		cut--
+		ev := visible[cut]
+		if ev.SurfaceOp != nil && ev.SurfaceOp.Op == session.SurfaceReplace {
+			continue
+		}
+		switch ev.Type {
+		case session.EventUserMessage:
+			foundUser = true
+			remaining--
+		case session.EventAssistantMessage:
+			remaining--
 		}
 	}
-	keepIndex := len(events) - keepTail // Keep events[keepIndex:] and replace events[:keepIndex].
-
-	start := events[0].Seq
-	end := events[keepIndex-1].Seq
-	if keepIndex == 0 {
-		// With no retained tail, end at the last replaceable sequence.
-		end = events[len(events)-1].Seq
+	cuts, err := BalancedCuts(visible)
+	if err != nil {
+		return Result{}, err
 	}
-
-	// Summarize the old events selected for replacement.
-	oldForSummary := events[:keepIndex]
+	for cut > 0 && !cuts[cut] {
+		cut--
+	}
+	// Don't replace a metadata-only prefix or summarize a summary on its own.
+	meaningful := false
+	for _, ev := range visible[:cut] {
+		if ev.SurfaceOp != nil && ev.SurfaceOp.Op == session.SurfaceReplace {
+			continue
+		}
+		if ev.Type == session.EventUserMessage || ev.Type == session.EventAssistantMessage {
+			meaningful = true
+			break
+		}
+	}
+	if !meaningful {
+		return Result{}, ErrNoPrefix
+	}
+	start, end := visible[0].Seq, visible[cut-1].Seq
+	oldForSummary := visible[:cut]
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
 	summary, err := c.summarizer.Summarize(ctx, oldForSummary, c.cfg.SummaryMaxRunes)
 	if err != nil {
 		return Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if strings.TrimSpace(summary) == "" {
+		return Result{}, fmt.Errorf("compaction: empty summary")
 	}
 	// Truncate summaries to maxRunes as a final length safeguard.
 	runes := []rune(summary)

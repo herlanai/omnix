@@ -31,7 +31,11 @@ func (b *BasicEngine) Summarize(ctx context.Context, events []session.SessionEve
 	cp := append([]session.SessionEvent(nil), events...)
 	sort.SliceStable(cp, func(i, j int) bool { return cp[i].Seq < cp[j].Seq })
 	for _, ev := range cp {
-		if ev.Type == session.EventUserMessage {
+		if ev.SurfaceOp != nil && ev.SurfaceOp.Op == session.SurfaceReplace {
+			if d, ok := ev.Data.(session.AssistantMessageData); ok {
+				msgs = append(msgs, pair{ev.Seq, strings.TrimPrefix(d.Content, BasicEngineSumm)})
+			}
+		} else if ev.Type == session.EventUserMessage {
 			if d, ok := ev.Data.(session.UserMessageData); ok {
 				msgs = append(msgs, pair{ev.Seq, d.Content})
 			}

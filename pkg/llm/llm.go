@@ -8,6 +8,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -210,7 +211,8 @@ func ClassifyLlmError(err error) *LlmFailure {
 	if err == nil {
 		return nil
 	}
-	if f, ok := err.(*LlmFailure); ok {
+	var f *LlmFailure
+	if errors.As(err, &f) && f != nil {
 		return f
 	}
 	// Fall back to unknown while preserving the original message.
@@ -316,4 +318,11 @@ type LLMAdapter interface {
 	Name() string
 	// Chat streams chunks through cb and returns final usage.
 	Chat(ctx context.Context, req ChatRequest, cb func(StreamChunk)) (Usage, error)
+}
+
+// ReadOnlyAdapter opts into sharing immutable request history across steps.
+// Implementations returning true must never mutate the request's nested data.
+type ReadOnlyAdapter interface {
+	LLMAdapter
+	ReadOnlyRequests() bool
 }

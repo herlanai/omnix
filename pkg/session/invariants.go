@@ -67,19 +67,11 @@ func VerifyInvariants(events []SessionEvent) []error {
 	return fails
 }
 
-// checkSeqContinuous checks contiguous sequence numbers, excluding surface replacements.
+// checkSeqContinuous counts every append, including surface replacements.
 func checkSeqContinuous(events []SessionEvent) []error {
-	seq := uint64(0)
 	var fails []error
-	seen := map[EventType]bool{}
-	_ = seen
+	var seq uint64
 	for _, e := range events {
-		if e.SurfaceOp != nil {
-			continue // Surface replacements do not consume ordinary sequence positions.
-		}
-		if e.Type == EventSurfaceReplace {
-			continue
-		}
 		seq++
 		if e.Seq != seq {
 			fails = append(fails, &InvariantFailure{Code: InvSeqContinuous,
@@ -231,6 +223,11 @@ func checkToolCallResult(events []SessionEvent) []error {
 			} else {
 				state[key] = true
 			}
+		}
+	}
+	for id, done := range state {
+		if !done {
+			fails = append(fails, &InvariantFailure{Code: InvToolCallResult, Message: "missing tool/result for " + id})
 		}
 	}
 	return fails

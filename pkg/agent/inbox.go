@@ -74,86 +74,74 @@ func (inbox *Inbox) HasPending() bool {
 
 // Clear persists cancellation of all pending input, clearing next-step before next-turn.
 func (inbox *Inbox) Clear(log *session.SessionLog) {
-	inbox.splice(log, session.InboxNextStep, 0, len(inbox.nextStep), nil, "canceled")
-	inbox.splice(log, session.InboxNextTurn, 0, len(inbox.nextTurn), nil, "canceled")
+	inbox.mu.Lock()
+	removed := inbox.remove(log, session.InboxNextStep, len(inbox.nextStep), "canceled")
+	removed = append(removed, inbox.remove(log, session.InboxNextTurn, len(inbox.nextTurn), "canceled")...)
+	inbox.mu.Unlock()
+	if notify := inbox.notifications.Discarded; notify != nil {
+		for _, m := range removed {
+			notify(m)
+		}
+	}
 }
 
-// Claim removes and returns the complete proposed step batch and publishes
-// each claimed message. The persisted splice only deletes entries.
-// Target determines whether to consume a queued turn as well; turn identifies
-// the owning turn. Next-step inputs precede the queued turn, if requested.
+// remove runs under mu so live and replay ordering always agree.
+func (inbox *Inbox) remove(log *session.SessionLog, target session.InboxTarget, n int, outcome string) []UserMessage {
+	if n == 0 {
+		return nil
+	}
+	removed := inbox.mutate(target, 0, n, nil)
+	if log != nil && len(removed) > 0 {
+		_, _ = log.Append(session.InboxSplicedData{Target: target, RemovedCount: len(removed), Outcome: outcome})
+	}
+	return removed
+}
+
+// Claim consumes steering first and at most one queued turn. Each queue
+// needs its own removal event so a replay cannot resurrect a consumed turn.
 func (inbox *Inbox) Claim(log *session.SessionLog, target session.InboxTarget, turn uint64) []UserMessage {
 	inbox.mu.Lock()
-	claimed := inbox.mutate(session.InboxNextStep, 0, len(inbox.nextStep), nil)
+	claimed := inbox.remove(log, session.InboxNextStep, len(inbox.nextStep), "")
 	if target == session.InboxNextTurn {
-		claimed = append(claimed, inbox.mutate(session.InboxNextTurn, 0, 1, nil)...)
+		claimed = append(claimed, inbox.remove(log, session.InboxNextTurn, 1, "")...)
 	}
 	inbox.mu.Unlock()
-
-	// Publish claim notifications.
-	if inbox.notifications.Claimed != nil {
-		for _, msg := range claimed {
-			inbox.notifications.Claimed(msg, turn)
+	if notify := inbox.notifications.Claimed; notify != nil {
+		for _, m := range claimed {
+			notify(m, turn)
 		}
 	}
-
-	// Persist the removal.
-	if log != nil {
-		if len(claimed) > 0 {
-			// Compute the number removed from the pending lists.
-			stepRemoved := len(inbox.NextStep()) // This is the post-removal count, not the removed count.
-			_ = stepRemoved
-			// Record the splice event directly.
-			_, _ = log.Append(session.InboxSplicedData{
-				Target:       session.InboxNextStep,
-				Start:        0,
-				RemovedCount: len(claimed),
-				Inserted:     nil,
-			})
-		}
-	}
-
 	return claimed
 }
 
-// Push appends a message to the selected list and persists the change.
+// Push appends a message and persists it before publishing notifications.
 func (inbox *Inbox) Push(log *session.SessionLog, target session.InboxTarget, message UserMessage) {
-	inbox.splice(log, target, -1, 0, []UserMessage{message}, "")
+	inbox.mu.Lock()
+	var start int
+	switch target {
+	case session.InboxNextStep:
+		start = len(inbox.nextStep)
+		inbox.nextStep = append(inbox.nextStep, message)
+	case session.InboxNextTurn:
+		start = len(inbox.nextTurn)
+		inbox.nextTurn = append(inbox.nextTurn, message)
+	default:
+		inbox.mu.Unlock()
+		return
+	}
+	if log != nil {
+		_, _ = log.Append(session.InboxSplicedData{Target: target, Start: start, Inserted: []string{message.Content}, Sources: []string{message.Source}})
+	}
+	inbox.mu.Unlock()
+	if notify := inbox.notifications.Inserted; notify != nil {
+		notify(message)
+	}
 }
 
-// splice persists removal of removedCount entries at start and insertion of inserted.
-// A start of -1 appends at the end.
-func (inbox *Inbox) splice(log *session.SessionLog, target session.InboxTarget, start, removedCount int, inserted []UserMessage, outcome string) {
+func (inbox *Inbox) counts() (turns, steps int) {
 	inbox.mu.Lock()
-	removed := inbox.mutate(target, start, removedCount, inserted)
-	inbox.mu.Unlock()
-
-	// Publish notifications.
-	if inbox.notifications.Discarded != nil {
-		for _, msg := range removed {
-			inbox.notifications.Discarded(msg)
-		}
-	}
-	if inbox.notifications.Inserted != nil {
-		for _, msg := range inserted {
-			inbox.notifications.Inserted(msg)
-		}
-	}
-
-	// Persist the change.
-	if log != nil {
-		insertedContents := make([]string, len(inserted))
-		for i, msg := range inserted {
-			insertedContents[i] = msg.Content
-		}
-		_, _ = log.Append(session.InboxSplicedData{
-			Target:       target,
-			Start:        start,
-			RemovedCount: removedCount,
-			Inserted:     insertedContents,
-			Outcome:      outcome,
-		})
-	}
+	defer inbox.mu.Unlock()
+	return len(inbox.nextTurn), len(inbox.nextStep)
 }
 
 // mutate updates the list and returns removed messages. The caller must hold the lock.
@@ -209,6 +197,9 @@ func (inbox *Inbox) apply(data session.InboxSplicedData) {
 	inserted := make([]UserMessage, len(data.Inserted))
 	for i, content := range data.Inserted {
 		inserted[i] = UserMessage{Content: content}
+		if i < len(data.Sources) {
+			inserted[i].Source = data.Sources[i]
+		}
 	}
 
 	inbox.mutate(data.Target, data.Start, data.RemovedCount, inserted)

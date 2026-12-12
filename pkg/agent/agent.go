@@ -26,9 +26,10 @@ import (
 	"github.com/herlanai/omnix/pkg/tools"
 )
 
-// ErrTurnQueueFull indicates that the pending turn queue cannot accept Run or Followup.
+// ErrDisposed indicates permanent shutdown.
 var ErrDisposed = errors.New("agent: disposed")
 
+// ErrTurnQueueFull indicates that the pending turn queue cannot accept Run or Followup.
 var ErrTurnQueueFull = errors.New("agent: turn queue full, reject pending turn")
 
 // CancelCause identifies one of the five cancellation categories (M18).
@@ -65,22 +66,19 @@ type Agent struct {
 	// inbox owns the next-turn and next-step pending input queues.
 	inbox *Inbox
 
-	// turnCh queues turn requests; capacity two accommodates one running and one pending turn.
-	turnCh chan *turnReq
-	// stopCh signals the worker to stop.
-	stopCh chan struct{}
-	// wg tracks the worker lifetime.
-	wg sync.WaitGroup
-	// started records whether the worker has started.
-	started bool
-	// mu protects started and status.
-	mu sync.Mutex
-	// status is the current lifecycle state: idle or running.
-	status AgentStatus
-	// idleCh notifies WhenIdle waiters when the agent becomes idle.
-	idleCh chan struct{}
-	// pendingToolRounds counts tool calls from the previous step to decide whether to continue.
-	pendingToolRounds int
+	// mu serializes driver reservation, cancellation and configuration.
+	mu        sync.Mutex
+	wg        sync.WaitGroup
+	status    AgentStatus
+	idleCh    chan struct{}
+	wakeStep  bool
+	selection ModelSelectionRef
+	providers map[string]llm.LLMAdapter
+	preStep   PreStepFunc
+	// Only the serialized driver accesses the request history.
+	history       requestHistory
+	schemaVersion uint64
+	schemas       []llm.ToolSchema
 	// toolProvider resolves tools by name; tests may inject mocks and the harness supplies production tools.
 	toolProvider func(name string) *tools.Tool
 	// compactor transparently compacts long conversations before a step (S01).
@@ -89,23 +87,43 @@ type Agent struct {
 	runCtx       context.Context
 	runTimeout   time.Duration
 	activeCancel context.CancelFunc
-	generation   uint64
 	disposed     bool
-	pending      int
 }
 
-// turnReq describes a single turn request.
-type turnReq struct {
-	generation uint64
-	// kind is run or followup.
-	kind string
-	// input is the user input.
-	input string
-	// done is a buffered, nonblocking completion notification.
-	done chan error
+// PreStepFunc may reject a proposed step or rewrite its admitted user messages.
+// The model route is captured before this callback runs.
+type PreStepFunc func(ctx context.Context, turn, step uint64, messages []UserMessage) (PreStepDecision, error)
+
+// SetPreStep installs a step admission hook. Nil restores normal admission.
+func (a *Agent) SetPreStep(fn PreStepFunc) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.preStep = fn
 }
 
-// NewAgent creates an agent. A nil adapter may be replaced before Start in tests.
+// RegisterProvider adds a named route for future steps. A nil adapter removes it.
+func (a *Agent) RegisterProvider(name string, adapter llm.LLMAdapter) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if adapter == nil {
+		delete(a.providers, name)
+		return
+	}
+	a.providers[name] = adapter
+}
+
+// SelectModel sets the next step's route, or restores constructor options with nil.
+func (a *Agent) SelectModel(selection *ModelSelection) { a.selection.Select(selection) }
+
+func (o AgentOptions) clone() AgentOptions {
+	if o.Retry != nil {
+		cfg := *o.Retry
+		o.Retry = &cfg
+	}
+	return o
+}
+
+// NewAgent creates an agent. Named providers may be registered before Run.
 // Nil options select the defaults.
 func NewAgent(id brand.SessionID, log *session.SessionLog, sys *sysprompt.Assembler, pipeline *tools.Pipeline, adapter llm.LLMAdapter, options ...AgentOptions) *Agent {
 	opts := AgentOptions{}
@@ -113,16 +131,16 @@ func NewAgent(id brand.SessionID, log *session.SessionLog, sys *sysprompt.Assemb
 		opts = options[0]
 	}
 	a := &Agent{
-		ID:       id,
-		log:      log,
-		sys:      sys,
-		pipeline: pipeline,
-		adapter:  adapter,
-		options:  opts,
-		turnCh:   make(chan *turnReq, 2),
-		stopCh:   make(chan struct{}),
-		status:   StatusIdle,
-		idleCh:   make(chan struct{}),
+		ID:        id,
+		log:       log,
+		sys:       sys,
+		pipeline:  pipeline,
+		adapter:   adapter,
+		options:   opts.clone(),
+		history:   requestHistory{maxResultRunes: opts.MaxToolResultRunes},
+		providers: make(map[string]llm.LLMAdapter),
+		status:    StatusIdle,
+		idleCh:    make(chan struct{}),
 	}
 	// Start idle and close idleCh so WhenIdle returns immediately.
 	close(a.idleCh)
@@ -138,7 +156,7 @@ func (a *Agent) Inbox() *Inbox {
 
 // Options returns the agent configuration for read-only use.
 func (a *Agent) Options() AgentOptions {
-	return a.options
+	return a.options.clone()
 }
 
 // Status returns the current lifecycle state: idle or running.
@@ -190,11 +208,14 @@ func (a *Agent) maybeCompact(ctx context.Context) bool {
 	if compactor == nil {
 		return false
 	}
-	events := a.log.Events()
-	if !compactor.ShouldCompact(events) {
+	a.history.update(a.log)
+	if !compactor.OverBudget(a.history.tokens) {
 		return false
 	}
-	res, err := compactor.Compact(ctx, events)
+	res, err := compactor.Compact(ctx, a.log.EventsAfter(a.history.series))
+	if errors.Is(err, compaction.ErrNoPrefix) {
+		return false
+	}
 	if err != nil {
 		_, _ = a.log.Append(session.AgentErrorData{Message: err.Error(), Pkg: "pkg/agent"})
 		return false
@@ -236,242 +257,277 @@ func (a *Agent) Log() *session.SessionLog {
 	return a.log
 }
 
-// loop serializes accepted turns.
-func (a *Agent) loop() {
-	defer a.wg.Done()
-	for {
-		select {
-		case <-a.stopCh:
-			return
-		case req := <-a.turnCh:
-			a.runTurn(req)
-		}
-	}
+// Run and Followup queue separate turns. Only waiting turns count against capacity.
+func (a *Agent) Run(input string) error { return a.submit(input, "run", session.InboxNextTurn, true) }
+func (a *Agent) Followup(input string) error {
+	return a.submit(input, "followup", session.InboxNextTurn, true)
 }
 
-func (a *Agent) submit(input, kind string) error {
+// Steer adds input at the nearest step boundary, waking an idle driver.
+func (a *Agent) Steer(input string) error {
+	return a.submit(input, "steer", session.InboxNextStep, true)
+}
+
+// Inject queues context without waking an idle driver.
+func (a *Agent) Inject(input string) error {
+	return a.submit(input, "inject", session.InboxNextStep, false)
+}
+
+func (a *Agent) submit(input, source string, target session.InboxTarget, wake bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.disposed {
 		return ErrDisposed
 	}
-	if !a.started {
-		a.started = true
-		a.wg.Add(1)
-		go a.loop()
-	}
-	req := &turnReq{generation: a.generation, kind: kind, input: input, done: make(chan error, 1)}
-	select {
-	case a.turnCh <- req:
-		if a.pending == 0 {
-			a.idleCh = make(chan struct{})
-		}
-		a.pending++
-		return nil
-	default:
+	if n, _ := a.inbox.counts(); target == session.InboxNextTurn && n >= 2 {
 		return ErrTurnQueueFull
 	}
+	a.inbox.Push(a.log, target, UserMessage{Content: input, Source: source})
+	if wake {
+		a.wakeLocked(target == session.InboxNextStep)
+	}
+	return nil
 }
 
-// Run queues a new turn. WhenIdle waits for all accepted work.
-func (a *Agent) Run(input string) error { return a.submit(input, "run") }
+// Resume wakes pending inbox work recovered from a log without adding input.
+func (a *Agent) Resume() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.disposed {
+		return ErrDisposed
+	}
+	if a.inbox.HasPending() {
+		a.wakeLocked(true)
+	}
+	return nil
+}
 
-// Followup queues a subsequent turn.
-func (a *Agent) Followup(input string) error { return a.submit(input, "followup") }
+func (a *Agent) wakeLocked(step bool) {
+	a.wakeStep = a.wakeStep || step
+	if a.status == StatusRunning {
+		return
+	}
+	a.status = StatusRunning
+	a.idleCh = make(chan struct{})
+	_, _ = a.log.Append(session.AgentStatusData{Status: string(StatusRunning)})
+	a.wg.Add(1)
+	go a.loop()
+}
 
-// Dispose permanently closes the agent and cancels active and pending work.
-// Tool and adapter implementations must honor context cancellation.
+// Dispose permanently closes the agent and joins the active driver.
 func (a *Agent) Dispose() {
 	a.mu.Lock()
 	if !a.disposed {
 		a.disposed = true
-		close(a.stopCh)
-		if a.activeCancel != nil {
-			_ = RecordCancel(a.log, CancelDisposed)
-			a.activeCancel()
-		}
-		a.drainLocked()
+		a.cancelLocked(CancelDisposed, CancelOptions{})
 	}
 	a.mu.Unlock()
 	a.wg.Wait()
 }
 
-func (a *Agent) drainLocked() {
-	for {
-		select {
-		case req := <-a.turnCh:
-			req.done <- context.Canceled
-			a.pending--
-			if a.pending == 0 {
-				a.status = StatusIdle
-				close(a.idleCh)
-			}
-		default:
-			return
-		}
-	}
-}
-
-// Cancel aborts the active turn and discards queued work unless KeepInbox is set.
+// Cancel aborts active execution and clears queued inputs.
 func (a *Agent) Cancel(cause CancelCause) { a.CancelWithOptions(cause, CancelOptions{}) }
 func (a *Agent) CancelWithOptions(cause CancelCause, opts CancelOptions) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	_ = RecordCancel(a.log, cause)
+	a.cancelLocked(cause, opts)
+}
+func (a *Agent) cancelLocked(cause CancelCause, opts CancelOptions) {
+	if _, open := a.log.OpenTurn(); open {
+		_ = RecordCancel(a.log, cause)
+	}
 	if a.activeCancel != nil {
 		a.activeCancel()
 	}
 	if !opts.KeepInbox {
-		a.generation++
-		a.drainLocked()
+		a.inbox.Clear(a.log)
+		a.wakeStep = false
 	}
 }
 
-// runTurn executes a turn; turns are serialized so only one runs at a time.
-func (a *Agent) runTurn(req *turnReq) {
-	var turnErr error
+// Checking the queues and releasing the driver under the same lock as
+// submission prevents lost wakeups when steering races the final step.
+func (a *Agent) loop() {
+	defer a.wg.Done()
 	a.mu.Lock()
-	if a.disposed || req.generation != a.generation {
-		a.pending--
-		if a.pending == 0 {
-			a.status = StatusIdle
-			close(a.idleCh)
-		}
-		a.mu.Unlock()
-		req.done <- context.Canceled
-		return
-	}
-	parent := a.runContext()
-	timeout := a.runTimeout
-	if timeout <= 0 {
-		timeout = a.options.DefaultTimeout
-	}
-	ctx, cancel := context.WithCancel(parent)
-	if timeout > 0 {
-		var timeoutCancel context.CancelFunc
-		ctx, timeoutCancel = context.WithTimeout(ctx, timeout)
-		oldCancel := cancel
-		cancel = func() { timeoutCancel(); oldCancel() }
-	}
-	a.activeCancel = cancel
-	if a.disposed {
-		cancel()
-	}
-	wasIdle := a.status == StatusIdle
-	a.status = StatusRunning
-	a.mu.Unlock()
-	if wasIdle {
-		_, _ = a.log.Append(session.AgentStatusData{Status: string(StatusRunning)})
-	}
-	defer func() {
-		cancel()
-		a.mu.Lock()
-		a.activeCancel = nil
-		a.pending--
-		if a.pending == 0 {
-			a.status = StatusIdle
-			_, _ = a.log.Append(session.AgentStatusData{Status: string(StatusIdle)})
-			close(a.idleCh)
-		}
-		a.mu.Unlock()
-		req.done <- turnErr
-	}()
-
-	// Read the current turn number from SessionLog to preserve strict monotonicity.
-	turnIdx := a.log.NextTurn()
-
-	// turn/start
-	if _, err := a.log.Append(session.TurnStartData{Turn: turnIdx}); err != nil {
-		turnErr = err
-		return
-	}
-
-	// Record user/message for both Run and Followup input.
-	if _, err := a.log.Append(session.UserMessageData{Content: req.input, Source: req.kind}); err != nil {
-		_ = a.failTurn(turnIdx, turnErr, err)
-		turnErr = err
-		return
-	}
-
-	// Request the LLM in successive steps until no tools remain or an error occurs.
-	stepSeq := uint64(1)
-	for {
-		// Transparent compaction before deriving the request (codex-style).
-		a.maybeCompact(ctx)
-
-		// step/start
-		if _, err := a.log.Append(session.StepStartData{Turn: turnIdx, Step: stepSeq}); err != nil {
-			_ = a.failTurn(turnIdx, turnErr, err)
-			turnErr = err
-			return
-		}
-
-		err := a.runStep(ctx, req, stepSeq)
-		// step/end
-		_, _ = a.log.Append(session.StepEndData{Turn: turnIdx, Step: stepSeq})
-
-		if err != nil {
-			// Record agent/error and close the turn as interrupted.
-			_ = a.failTurn(turnIdx, turnErr, err)
-			turnErr = err
-			return
-		}
-
-		// Continue only if runStep produced and executed tool calls.
-		cont := a.lastStepHadToolCall()
-		if !cont {
+	defer a.mu.Unlock()
+	for !a.disposed {
+		turns, steps := a.inbox.counts()
+		if turns == 0 && (!a.wakeStep || steps == 0) {
 			break
 		}
-		stepSeq++
+		turn := a.log.NextTurn()
+		if _, err := a.log.Append(session.TurnStartData{Turn: turn}); err != nil {
+			_, _ = a.log.Append(session.AgentErrorData{Message: err.Error(), Pkg: "pkg/agent"})
+			break
+		}
+		timeout := a.runTimeout
+		if timeout <= 0 {
+			timeout = a.options.DefaultTimeout
+		}
+		var ctx context.Context
+		var cancel context.CancelFunc
+		if timeout > 0 {
+			ctx, cancel = context.WithTimeout(a.runContext(), timeout)
+		} else {
+			ctx, cancel = context.WithCancel(a.runContext())
+		}
+		a.activeCancel = cancel
+		input := a.claimLocked(session.InboxNextTurn, turn)
+		a.mu.Unlock()
+		reason, err := a.runTurn(ctx, turn, input)
+		a.mu.Lock()
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		cancel()
+		a.activeCancel = nil
+		if err != nil {
+			reason = endReason(err)
+			_, _ = a.log.Append(session.AgentErrorData{Message: err.Error(), Pkg: "pkg/agent"})
+		} else if reason == session.ReasonFinished {
+			_, _ = a.log.Append(session.TurnStoppingData{Reason: "finished"})
+		}
+		_, _ = a.log.Append(session.TurnEndData{Turn: turn, Reason: reason})
 	}
-
-	// turn-stopping → turn/end (finished)
-	_, _ = a.log.Append(session.TurnStoppingData{Reason: "finished"})
-	_, _ = a.log.Append(session.TurnEndData{Turn: turnIdx, Reason: session.ReasonFinished})
+	a.status = StatusIdle
+	_, _ = a.log.Append(session.AgentStatusData{Status: string(StatusIdle)})
+	close(a.idleCh)
 }
 
-// lastStepHadToolCall reports whether the previous step executed a tool call.
-func (a *Agent) lastStepHadToolCall() bool {
-	return a.pendingToolRounds > 0
+func (a *Agent) claimLocked(target session.InboxTarget, turn uint64) []UserMessage {
+	a.wakeStep = false
+	return a.inbox.Claim(a.log, target, turn)
 }
 
-// failTurn records agent/error and closes the turn as interrupted.
-func (a *Agent) failTurn(turnIdx uint64, prev, err error) error {
-	_, _ = a.log.Append(session.AgentErrorData{Message: err.Error(), Pkg: "pkg/agent"})
-	_, _ = a.log.Append(session.TurnEndData{Turn: turnIdx, Reason: endReason(err)})
-	return err
+func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (reason session.TurnEndReason, err error) {
+	// User-supplied hooks, adapters and resolvers execute on the driver.
+	// Close any open step when one panics so later turns can still run.
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			if step, open := a.log.OpenStep(); open {
+				_, _ = a.log.Append(session.StepEndData{Turn: turn, Step: step})
+			}
+			err = fmt.Errorf("agent: step panicked: %v", recovered)
+		}
+	}()
+	for step := uint64(1); ; step++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		if step > 1 {
+			a.mu.Lock()
+			if ctx.Err() != nil {
+				a.mu.Unlock()
+				return "", ctx.Err()
+			}
+			input = a.claimLocked(session.InboxNextStep, turn)
+			a.mu.Unlock()
+		}
+		route, adapter, hook := a.captureStep()
+		if hook != nil {
+			decision, err := hook(ctx, turn, step, input)
+			if err != nil {
+				return "", err
+			}
+			_, _ = a.log.Append(session.AgentPreStepData{Blocked: decision.Kind != "enter", StartsRequestSeries: decision.Kind == "enter" && decision.StartsRequestSeries})
+			switch decision.Kind {
+			case "reject":
+				return session.ReasonBlocked, nil
+			case "enter":
+				input = decision.Messages
+			default:
+				return "", fmt.Errorf("agent: invalid pre-step decision %q", decision.Kind)
+			}
+		}
+		if step == 1 && len(input) == 0 {
+			return session.ReasonCompleted, nil
+		}
+		for _, msg := range input {
+			if _, err := a.log.Append(session.UserMessageData{Content: msg.Content, Source: msg.Source}); err != nil {
+				return "", err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		a.maybeCompact(ctx)
+		if _, err := a.log.Append(session.StepStartData{Turn: turn, Step: step}); err != nil {
+			return "", err
+		}
+		more, err := a.runStep(ctx, route, adapter)
+		_, endErr := a.log.Append(session.StepEndData{Turn: turn, Step: step})
+		if err != nil {
+			return "", err
+		}
+		if endErr != nil {
+			return "", endErr
+		}
+		_, steering := a.inbox.counts()
+		if !more && steering == 0 {
+			return session.ReasonFinished, nil
+		}
+		if limit := a.options.MaxSteps; limit > 0 && step >= uint64(limit) {
+			return "", fmt.Errorf("agent: step limit reached (%d)", limit)
+		}
+	}
 }
 
-// runStep derives state, assembles a request, consumes the stream, and executes tools.
-func (a *Agent) runStep(runCtx context.Context, req *turnReq, stepSeq uint64) error {
-	if err := runCtx.Err(); err != nil {
-		return err
+func (a *Agent) captureStep() (ModelSelection, llm.LLMAdapter, PreStepFunc) {
+	route := ModelSelection{Provider: a.options.Provider, Model: a.options.Model, ReasoningEffort: a.options.ReasoningEffort}
+	selection := a.selection.Capture()
+	if selection != nil {
+		route = *selection
 	}
-	if a.adapter == nil {
-		return errors.New("agent: LLM adapter missing")
+	a.mu.Lock()
+	adapter, hook := a.adapter, a.preStep
+	registered, ok := a.providers[route.Provider]
+	a.mu.Unlock()
+	if route.Provider != "" {
+		if ok {
+			adapter = registered
+		} else if adapter == nil || route.Provider != adapter.Name() {
+			adapter = nil
+		}
 	}
-	// agent/request
-	_, _ = a.log.Append(session.AgentRequestData{Provider: a.adapterName(), Model: a.modelName()})
+	if route.Provider == "" && adapter != nil {
+		route.Provider = adapter.Name()
+	}
+	if route.Model == "" {
+		route.Model = "deepseek-chat"
+	}
+	return route, adapter, hook
+}
 
-	// Assemble the prompt.
+// runStep uses one captured provider and request for the full retry series.
+func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.LLMAdapter) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if adapter == nil {
+		return false, fmt.Errorf("agent: LLM adapter missing for provider %q", route.Provider)
+	}
+	_, _ = a.log.Append(session.AgentRequestData{Provider: route.Provider, Model: route.Model})
 	system := ""
 	if a.sys != nil {
 		system = a.sys.Assemble()
 	}
-	schemas, schemaErr := a.toolSchemas()
-	if schemaErr != nil {
-		return schemaErr
+	ro, ok := adapter.(llm.ReadOnlyAdapter)
+	share := ok && ro.ReadOnlyRequests()
+	schemas, err := a.toolSchemas(share)
+	if err != nil {
+		return false, err
 	}
-	messages := deriveModelMessages(a.log.Events())
-	var toolCalls []*llm.ToolCall
+	messages := a.history.read(a.log, share)
+	if cfg := a.options.Retry; cfg != nil {
+		adapter = llm.NewRetryMiddleware(adapter, *cfg, func(d session.LLMRetryData) { _, _ = a.log.Append(d) })
+	}
+	var calls []*llm.ToolCall
+	oversized := false
 	var text, reasoning strings.Builder
-	_, err := a.adapter.Chat(runCtx, llm.ChatRequest{
-		Model:           a.modelName(),
-		System:          system,
-		Messages:        messages,
-		Tools:           schemas,
-		MaxTokens:       a.options.MaxTokens,
-		ReasoningEffort: a.options.ReasoningEffort,
+	usage, err := adapter.Chat(ctx, llm.ChatRequest{
+		Model: route.Model, System: system, Messages: messages, Tools: schemas,
+		MaxTokens: a.options.MaxTokens, ReasoningEffort: route.ReasoningEffort,
 	}, func(chunk llm.StreamChunk) {
 		switch chunk.Kind {
 		case llm.ChunkText:
@@ -481,92 +537,57 @@ func (a *Agent) runStep(runCtx context.Context, req *turnReq, stepSeq uint64) er
 			reasoning.WriteString(chunk.Reasoning)
 			_, _ = a.log.Append(session.AssistantReasoningData{Text: chunk.Reasoning})
 		case llm.ChunkToolCall:
+			if limit := a.options.MaxToolCallsPerStep; limit > 0 && len(calls) >= limit {
+				oversized = true
+				return
+			}
 			if chunk.ToolCall != nil {
-				toolCalls = append(toolCalls, chunk.ToolCall)
+				calls = append(calls, chunk.ToolCall)
 			}
 		}
 	})
-	if text.Len() > 0 || reasoning.Len() > 0 || len(toolCalls) > 0 {
-		ids := make([]string, 0, len(toolCalls))
-		if err == nil {
-			for _, tc := range toolCalls {
-				ids = append(ids, tc.ID)
-			}
-		}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		_, _ = a.log.Append(session.LLMDoneData{
+			PromptTokens:          usage.PromptTokens,
+			CompletionTokens:      usage.CompletionTokens,
+			PromptCacheHitTokens:  usage.PromptCacheHitTokens,
+			PromptCacheMissTokens: usage.PromptCacheMissTokens,
+		})
+	} else {
+		_, _ = a.log.Append(session.LLMErrorData{Kind: string(llm.ClassifyLlmError(err).Kind), Error: err.Error()})
+	}
+	var batch []invocation
+	var ids []string
+	if err == nil && oversized {
+		err = fmt.Errorf("agent: tool call limit exceeded (%d)", a.options.MaxToolCallsPerStep)
+	}
+	if err == nil && len(calls) > 0 {
+		batch, ids, err = a.prepareCalls(calls)
+	}
+	if text.Len() > 0 || reasoning.Len() > 0 || len(ids) > 0 {
 		if _, appendErr := a.log.Append(session.AssistantMessageData{Content: text.String(), Reasoning: reasoning.String(), ToolCallIDs: ids}); appendErr != nil {
-			return appendErr
+			return false, appendErr
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("llm step failed: %w", err)
+		return false, fmt.Errorf("llm step failed: %w", err)
 	}
-	if err := runCtx.Err(); err != nil {
-		return err
+	if len(batch) == 0 {
+		return false, nil
 	}
-
-	// Execute tool calls.
-	if len(toolCalls) > 0 {
-		a.pendingToolRounds = len(toolCalls)
-		for _, tc := range toolCalls {
-			if err := a.executeTool(runCtx, tc); err != nil {
-				return err
-			}
-		}
-		a.pendingToolRounds = len(toolCalls)
-	} else {
-		a.pendingToolRounds = 0
-	}
-	return nil
-}
-
-// pendingToolRounds counts the previous step's tool calls.
-// A nonzero count continues the loop, matching the upstream ReAct loop.
-
-// executeTool runs one tool call through the M23 pipeline.
-func (a *Agent) executeTool(ctx context.Context, tc *llm.ToolCall) error {
-	callID := brand.NewToolCallID(tc.ID)
-	// tool/call
-	if _, err := a.log.Append(session.ToolCallData{CallID: callID, Tool: tc.Name, Input: toRaw(tc.Input)}); err != nil {
-		return err
-	}
-
-	if a.pipeline == nil {
-		// Record the result directly when no pipeline is configured.
-		_, _ = a.log.Append(session.ToolResultData{CallID: callID, IsError: true, Output: "tool pipeline missing"})
-		return nil
-	}
-
-	req := &tools.ToolCallRequest{CallID: callID, Tool: tc.Name, Input: tc.Input}
-	res := a.pipeline.Run(ctx, req, a.findTool(tc.Name))
-	output := stringify(res.Value)
-	if res.IsError && res.Error != "" {
-		output = res.Error
-	}
-	_, err := a.log.Append(session.ToolResultData{
-		CallID: callID, IsError: res.IsError, Output: output,
-	})
-	return err
-}
-
-// adapterName / modelName resolve adapter and configured model information.
-func (a *Agent) adapterName() string {
-	if a.adapter == nil {
-		return "unknown"
-	}
-	return a.adapter.Name()
-}
-
-func (a *Agent) modelName() string {
-	if a.options.Model != "" {
-		return a.options.Model
-	}
-	return "deepseek-chat"
+	return true, a.executeBatch(ctx, batch)
 }
 
 // toolSchemas exports the registered tool definitions in deterministic order.
-func (a *Agent) toolSchemas() ([]llm.ToolSchema, error) {
+func (a *Agent) toolSchemas(share bool) ([]llm.ToolSchema, error) {
 	if a.pipeline == nil {
 		return nil, nil
+	}
+	if share && a.schemaVersion == a.pipeline.ToolVersion() {
+		return a.schemas, nil
 	}
 	var out []llm.ToolSchema
 	for _, tool := range a.pipeline.Tools() {
@@ -581,6 +602,10 @@ func (a *Agent) toolSchemas() ([]llm.ToolSchema, error) {
 			}
 		}
 		out = append(out, llm.ToolSchema{Name: tool.Name, Description: tool.Description, Parameters: params})
+	}
+	if share {
+		a.schemaVersion = a.pipeline.ToolVersion()
+		a.schemas = out
 	}
 	return out, nil
 }
@@ -597,32 +622,6 @@ func (a *Agent) findTool(name string) *tools.Tool {
 		return a.pipeline.Lookup(name)
 	}
 	return nil
-}
-
-// jsonMarshal is a JSON serialization helper.
-func jsonMarshal(v any) ([]byte, error) {
-	return json.Marshal(v)
-}
-
-// toRaw converts map arguments into json.RawMessage.
-func toRaw(input map[string]any) []byte {
-	if input == nil {
-		return nil
-	}
-	b, _ := jsonMarshal(input)
-	return b
-}
-
-// stringify converts a tool result to a string.
-func stringify(v any) string {
-	if v == nil {
-		return ""
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	b, _ := jsonMarshal(v)
-	return string(b)
 }
 
 func endReason(err error) session.TurnEndReason {

@@ -75,7 +75,7 @@ The output is `Hello from the offline adapter.` followed by `turn 0: finished`. 
 
 The [`LLMAdapter`](../../pkg/llm/llm.go) interface has two methods: `Name` and `Chat`. `Chat` receives a request, emits ordered chunks through a callback, and returns usage or an error. Deliver callbacks sequentially and stop calling them before returning. Implement cancellation using the supplied context.
 
-The built-in network adapter is [`provider_deepseek`](../../pkg/llm/provider_deepseek/deepseek.go). [`examples/chat`](../../examples/chat/main.go) demonstrates credentials and direct provider requests. For another service, implement `LLMAdapter` and inject it yourself. Setting `AgentOptions.Provider` does not switch adapters.
+The built-in network adapter is [`provider_deepseek`](../../pkg/llm/provider_deepseek/deepseek.go). [`examples/chat`](../../examples/chat/main.go) demonstrates credentials and direct provider requests. Use `RegisterProvider(name, adapter)` for additional services. A nonempty `AgentOptions.Provider` must match a registered name or the constructor adapter’s `Name()`. Unknown routes interrupt the step.
 
 `Model`, `MaxTokens`, and `ReasoningEffort` populate requests; an empty model currently defaults to `deepseek-chat`. A [tool pipeline](tools.md) supplies model-visible tool schemas and execution lookup. Finish configuration before submitting work; do not mutate the pipeline or tool definitions during execution.
 
@@ -112,7 +112,17 @@ When calling an adapter directly, `Chat` returns its error. Use `errors.As` to i
 
 Reusing the same log lets a new driver see prior conversation events, including tool calls and results. Do not run two drivers concurrently against one log. A loaded event slice is not automatically a runnable `SessionLog`; storage, restoration, checkpoints, and restart orchestration belong to the host. Treat returned event payloads as read-only.
 
-The constructor does not automatically install retries, provider routing, compaction, goal scheduling, or a full Inbox steering driver. Compose those components explicitly if your application needs them.
+## Step control and budgets
+
+The [offline example](../../examples/harness/main.go) combines two providers in one turn. The queue and step design follows the [DeepSeek Harness agent loop](https://github.com/deepseek-ai/deepseek-harness/blob/741a7ae1a55f760398cf93ae3fd9dbd97cb07e90/packages/core/agent-loop/src/agent.ts).
+
+- `Steer(text)` adds input at the next step boundary and wakes an idle agent. `Inject(text)` only queues input. A new turn claims all step inputs followed by one turn input. Queue changes are logged. `Resume()` wakes unclaimed work on a restored log. The host owns storage and repair of incomplete turns.
+- `SetPreStep` can rewrite input or reject a step. Rejection ends the turn as `blocked`. Empty initial input ends it as `completed`. Set `StartsRequestSeries` to start model history at the admitted input while retaining the audit log. Redact before submission because the queue records input before this hook runs.
+- `SelectModel(&agent.ModelSelection{Provider: "report", Model: "summary"})` selects future steps. Nil restores constructor settings. The route is captured before the hook and retained across retries. Configure routes again on a new agent.
+- `MaxParallelToolCalls` defaults to serial execution. Above one, consecutive `ParallelSafe` calls may overlap. Other tools run alone. Results are logged in request order. All middleware and marked tools must support concurrency. Keep dependent operations serial.
+- `MaxSteps` caps model steps per turn. `MaxToolCallsPerStep` rejects oversized batches before execution. Exceeding either interrupts the turn. `MaxToolResultRunes` limits each model-facing result in Unicode code points and preserves the full log. Zero disables each limit.
+- Pass a pointer to an `llm.DefaultRetryConfig()` value via `AgentOptions.Retry` to retry overload or rate limits before any stream output. Retries are disabled by default. Inspect `llm/retry`, `llm/error` and `llm/done` for attempts, failure kinds and usage. Tools are never automatically retried.
+- Enable offline summaries with `SetCompactor(compaction.New(cfg, nil))`. Passing `&compaction.LLMEngine{Adapter: adapter, Model: model}` explicitly sends prior conversation and tool inputs and outputs to that model and may incur charges. Summary usage is separate from main request telemetry. Failures keep the original context. The estimated threshold protects the latest user instruction and paired tool calls.
 
 ## Verify the contract
 

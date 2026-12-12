@@ -20,7 +20,7 @@ func toolCallDelta(ev session.SessionEvent) int {
 		if d, ok := ev.Data.(session.AssistantMessageData); ok {
 			return len(d.ToolCallIDs)
 		}
-	case session.EventToolResult:
+	case session.EventToolResult, session.EventToolError:
 		return -1
 	}
 	return 0

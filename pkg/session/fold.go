@@ -25,6 +25,25 @@ func EffectiveEvents(events []SessionEvent) []SessionEvent {
 	return out
 }
 
+// ConversationEvents places summaries at the start of the replaced span.
+// EffectiveEvents retains append order for audit and metadata projections.
+func ConversationEvents(events []SessionEvent) []SessionEvent {
+	visible := EffectiveEvents(events)
+	position := func(e SessionEvent) uint64 {
+		if op := e.SurfaceOp; op != nil && op.Op == SurfaceReplace {
+			return op.Start
+		}
+		return e.Seq
+	}
+	for _, ev := range visible {
+		if ev.SurfaceOp != nil && ev.SurfaceOp.Op == SurfaceReplace {
+			sort.SliceStable(visible, func(i, j int) bool { return position(visible[i]) < position(visible[j]) })
+			break
+		}
+	}
+	return visible
+}
+
 // Message derivation.
 
 // Message is a derived conversation message used to assemble model context.
