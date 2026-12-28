@@ -124,6 +124,22 @@ func main() {
 - 将 `llm.DefaultRetryConfig()` 的地址传给 `AgentOptions.Retry`，仅在尚未输出任何分片时重试过载或限流错误。默认关闭。查看 `llm/retry`、`llm/error`、`llm/done` 获取重试、失败类型和用量。工具不会自动重试。
 - 通过 `SetCompactor(compaction.New(cfg, nil))` 启用离线摘要。也可显式传入 `&compaction.LLMEngine{Adapter: adapter, Model: model}`，这会把旧对话与工具输入输出发给指定模型并可能产生额外费用。摘要请求独立于主循环的用量统计，失败时保留原上下文。阈值为估算值，最新用户指令和配对的工具交互会受到保护。
 
+## 每步可用的工具
+
+在 `SetPreStep` 中设置 `PreStepDecision.AllowedTools`。例如首步设置为 `[]string{"list_files", "search_files", "read_file"}`，让 [编程 Agent](coding.md) 先调查再修改。只填已注册的名称，拼写错误会在请求发出前中断该轮。空切片 `[]string{}` 禁用所有工具，nil 继承当前权限。每步重新决定，`agent/pre-step` 记录该步的配置。
+
+白名单同时过滤模型可见的 Schema 和流水线派发，包含 `run_code` 的嵌套工具调用。越权调用会生成配对的错误结果，模型可以换一种方式继续。宿主可通过 `tools.WithAllowedTools(ctx, names)` 给父上下文设置上限，子范围只能进一步收窄。授权按工具名生效，仍需宿主限制已授权工具可以执行的操作。
+
+## 模型拒绝过长的上下文时
+
+参考 [Pi 的上下文恢复流程](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/agent-session.ts)，设置 `AgentOptions.RecoverContextOverflow = true` 可允许每步额外发起一次更短的请求。默认关闭。这次请求独立于限流和过载的退避次数，记录为 `llm/retry`，可能产生额外费用。
+
+1. 仅当模型明确返回 `llm.FailContextOverflow`、尚未交付任何分片且上下文未取消时才尝试恢复。
+2. 如果通过 `SetCompactor` 配置了压缩器，可以在预估阈值以下压缩旧历史。仍保护最新指令、`KeepTail` 和工具配对，摘要必须减少预估用量。
+3. 没有可用摘要时，仅在重试副本中将单条长工具结果缩至 1,024 个 Unicode 码点，保留首尾和调用 ID。无法缩小时，返回原错误。重试保留模型、系统提示词和工具范围，已执行的工具不会重放。
+
+DeepSeek 适配器收到 `[DONE]` 且整批工具调用校验通过后才交付调用。中途断流、格式损坏或超出输出长度均会报错。无法分类的 HTTP 400/422 记为 `unknown`，不会触发压缩。
+
 ## 验证行为
 
 参考 [Agent 实现](../../pkg/agent/agent.go)、[生命周期和重放测试](../../pkg/agent/agent_test.go)，以及[离线工具循环示例](../../examples/agent_loop/main.go)。

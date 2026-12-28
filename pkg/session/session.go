@@ -208,8 +208,9 @@ func (AgentErrorData) EventType() EventType { return EventAgentError }
 
 // AgentPreStepData marks preprocessing before entering a step.
 type AgentPreStepData struct {
-	StartsRequestSeries bool `json:"startsRequestSeries,omitempty"`
-	Blocked             bool `json:"blocked,omitempty"`
+	AllowedTools        []string `json:"allowedTools,omitzero"`
+	StartsRequestSeries bool     `json:"startsRequestSeries,omitempty"`
+	Blocked             bool     `json:"blocked,omitempty"`
 }
 
 func (AgentPreStepData) EventType() EventType { return EventAgentPreStep }

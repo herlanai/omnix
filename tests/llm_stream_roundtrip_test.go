@@ -101,19 +101,22 @@ func TestLLMDeepseekFailureMapping(t *testing.T) {
 	cases := []struct {
 		name   string
 		status int
+		body   string
 		want   llm.LlmFailureKind
 	}{
-		{"rate-limit", http.StatusTooManyRequests, llm.FailRateLimit},
-		{"overload", http.StatusInternalServerError, llm.FailOverload},
-		{"context-overflow", http.StatusBadRequest, llm.FailContextOverflow},
-		{"refusal", http.StatusForbidden, llm.FailResponseRefusal},
+		{"rate-limit", http.StatusTooManyRequests, `{"error":"boom"}`, llm.FailRateLimit},
+		{"overload", http.StatusInternalServerError, `{"error":"boom"}`, llm.FailOverload},
+		{"bad-request", http.StatusBadRequest, `{"error":"boom"}`, "unknown"},
+		{"invalid-schema", http.StatusUnprocessableEntity, `{"error":{"message":"invalid tool schema"}}`, "unknown"},
+		{"context-overflow", http.StatusBadRequest, `{"error":{"code":"context_length_exceeded"}}`, llm.FailContextOverflow},
+		{"refusal", http.StatusForbidden, `{"error":"boom"}`, llm.FailResponseRefusal},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			adapter := newDeepseekWithMock(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(`{"error":"boom"}`))
+				_, _ = w.Write([]byte(tc.body))
 			})
 			_, err := adapter.Chat(context.Background(), llm.ChatRequest{Model: "m"}, func(llm.StreamChunk) {})
 			if err == nil {

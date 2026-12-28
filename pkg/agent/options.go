@@ -39,6 +39,10 @@ type AgentOptions struct {
 	// Retry enables bounded retries before the first stream output.
 	Retry *llm.RetryConfig `json:"retry,omitempty"`
 
+	// RecoverContextOverflow permits one smaller request after a provider
+	// rejects the context before streaming. Independent of transient retries.
+	RecoverContextOverflow bool `json:"recoverContextOverflow,omitempty"`
+
 	// DefaultTimeout is the per-run timeout; zero disables the timeout.
 	DefaultTimeout time.Duration `json:"defaultTimeout,omitempty"`
 }
@@ -72,6 +76,9 @@ type PreStepDecision struct {
 	Kind string `json:"kind"`
 	// Messages contains admitted user input when Kind is enter.
 	Messages []UserMessage `json:"messages,omitempty"`
+	// AllowedTools narrows this step to registered names, including run_code
+	// bindings. Nil inherits normal access. An empty slice disables all tools.
+	AllowedTools []string `json:"allowedTools,omitzero"`
 	// StartsRequestSeries optionally starts a distinct model-message series
 	// before the admitted input when Kind is enter.
 	StartsRequestSeries bool `json:"startsRequestSeries,omitempty"`

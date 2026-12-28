@@ -6,7 +6,7 @@ omnix is an in-process Go SDK for running agents around an event log. Your appli
 
 ## Get started
 
-Use Go 1.25 or newer, as declared in [go.mod](../../go.mod). To add the SDK to an existing Go module:
+Use Go 1.26.6 or newer, as declared in [go.mod](../../go.mod). To add the SDK to an existing Go module:
 
 ```sh
 go get github.com/herlanai/omnix
@@ -26,6 +26,7 @@ The example uses a local adapter and needs no API key. The [agent guide](agent.m
 | --- | --- |
 | [Runtime architecture](architecture.md) | Turn/step execution, events, projections, and component ownership. |
 | [Running an agent](agent.md) | Construction, submissions, result handling, cancellation, and shutdown. |
+| [Workspace coding agent](coding.md) | Search, read, guarded file edits and project guidance. |
 | [Tools and execution policy](tools.md) | Schemas, registries, pipelines, context, approval, and sandbox boundaries. |
 | [Persisting sessions](persistence.md) | JSONL checkpoints and recovery, SQLite writes/search, and loading projections. |
 | [Usage and performance](observability.md) | Adapter usage capture, cache counters, telemetry wiring, and benchmarks. |

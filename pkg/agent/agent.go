@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -202,6 +203,10 @@ func (a *Agent) SetCompactor(c *compaction.Compactor) {
 // threshold. It returns whether a replacement was appended; failures are
 // recorded but never block the turn.
 func (a *Agent) maybeCompact(ctx context.Context) bool {
+	return a.compact(ctx, false)
+}
+
+func (a *Agent) compact(ctx context.Context, overflow bool) bool {
 	a.mu.Lock()
 	compactor := a.compactor
 	a.mu.Unlock()
@@ -209,10 +214,19 @@ func (a *Agent) maybeCompact(ctx context.Context) bool {
 		return false
 	}
 	a.history.update(a.log)
-	if !compactor.OverBudget(a.history.tokens) {
+	if !overflow && !compactor.OverBudget(a.history.tokens) {
 		return false
 	}
-	res, err := compactor.Compact(ctx, a.log.EventsAfter(a.history.series))
+	events := a.log.EventsAfter(a.history.series)
+	var res compaction.Result
+	var err error
+	if overflow {
+		// Measure the saving against the actual model-facing previews.
+		a.history.limitResults(events)
+		res, err = compactor.CompactOverflow(ctx, events)
+	} else {
+		res, err = compactor.Compact(ctx, events)
+	}
 	if errors.Is(err, compaction.ErrNoPrefix) {
 		return false
 	}
@@ -425,20 +439,31 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (
 			a.mu.Unlock()
 		}
 		route, adapter, hook := a.captureStep()
+		stepCtx := ctx
 		if hook != nil {
 			decision, err := hook(ctx, turn, step, input)
 			if err != nil {
 				return "", err
 			}
-			_, _ = a.log.Append(session.AgentPreStepData{Blocked: decision.Kind != "enter", StartsRequestSeries: decision.Kind == "enter" && decision.StartsRequestSeries})
-			switch decision.Kind {
-			case "reject":
-				return session.ReasonBlocked, nil
-			case "enter":
-				input = decision.Messages
-			default:
+			if decision.Kind != "enter" {
+				_, _ = a.log.Append(session.AgentPreStepData{Blocked: true})
+				if decision.Kind == "reject" {
+					return session.ReasonBlocked, nil
+				}
 				return "", fmt.Errorf("agent: invalid pre-step decision %q", decision.Kind)
 			}
+			for _, name := range decision.AllowedTools {
+				if a.pipeline == nil || a.pipeline.Lookup(name) == nil {
+					_, _ = a.log.Append(session.AgentPreStepData{Blocked: true})
+					return "", fmt.Errorf("agent: unregistered tool %q in step allowlist", name)
+				}
+			}
+			_, _ = a.log.Append(session.AgentPreStepData{
+				StartsRequestSeries: decision.StartsRequestSeries,
+				AllowedTools:        slices.Clone(decision.AllowedTools),
+			})
+			input = decision.Messages
+			stepCtx = tools.WithAllowedTools(ctx, decision.AllowedTools)
 		}
 		if step == 1 && len(input) == 0 {
 			return session.ReasonCompleted, nil
@@ -455,7 +480,7 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (
 		if _, err := a.log.Append(session.StepStartData{Turn: turn, Step: step}); err != nil {
 			return "", err
 		}
-		more, err := a.runStep(ctx, route, adapter)
+		more, err := a.runStep(stepCtx, route, adapter)
 		_, endErr := a.log.Append(session.StepEndData{Turn: turn, Step: step})
 		if err != nil {
 			return "", err
@@ -514,21 +539,18 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	}
 	ro, ok := adapter.(llm.ReadOnlyAdapter)
 	share := ok && ro.ReadOnlyRequests()
-	schemas, err := a.toolSchemas(share)
+	schemas, err := a.stepSchemas(ctx, share)
 	if err != nil {
 		return false, err
 	}
-	messages := a.history.read(a.log, share)
-	if cfg := a.options.Retry; cfg != nil {
-		adapter = llm.NewRetryMiddleware(adapter, *cfg, func(d session.LLMRetryData) { _, _ = a.log.Append(d) })
+	req := llm.ChatRequest{
+		Model: route.Model, System: system, Messages: a.history.read(a.log, share), Tools: schemas,
+		MaxTokens: a.options.MaxTokens, ReasoningEffort: route.ReasoningEffort,
 	}
 	var calls []*llm.ToolCall
 	oversized := false
 	var text, reasoning strings.Builder
-	usage, err := adapter.Chat(ctx, llm.ChatRequest{
-		Model: route.Model, System: system, Messages: messages, Tools: schemas,
-		MaxTokens: a.options.MaxTokens, ReasoningEffort: route.ReasoningEffort,
-	}, func(chunk llm.StreamChunk) {
+	usage, err := a.chat(ctx, adapter, req, func(chunk llm.StreamChunk) {
 		switch chunk.Kind {
 		case llm.ChunkText:
 			text.WriteString(chunk.Text)
@@ -581,16 +603,25 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	return true, a.executeBatch(ctx, batch)
 }
 
-// toolSchemas exports the registered tool definitions in deterministic order.
-func (a *Agent) toolSchemas(share bool) ([]llm.ToolSchema, error) {
+// Cache only the complete registry. Never mutate a previously shared slice.
+func (a *Agent) stepSchemas(ctx context.Context, share bool) ([]llm.ToolSchema, error) {
 	if a.pipeline == nil {
 		return nil, nil
 	}
+	scoped := tools.HasToolScope(ctx)
 	if share && a.schemaVersion == a.pipeline.ToolVersion() {
-		return a.schemas, nil
+		if !scoped {
+			return a.schemas, nil
+		}
+		return slices.DeleteFunc(slices.Clone(a.schemas), func(s llm.ToolSchema) bool {
+			return !tools.ToolAllowed(ctx, s.Name)
+		}), nil
 	}
 	var out []llm.ToolSchema
 	for _, tool := range a.pipeline.Tools() {
+		if scoped && !tools.ToolAllowed(ctx, tool.Name) {
+			continue
+		}
 		params := map[string]any{"type": "object", "properties": map[string]any{}}
 		if tool.Schema != nil {
 			data, err := json.Marshal(tool.Schema)
@@ -603,7 +634,7 @@ func (a *Agent) toolSchemas(share bool) ([]llm.ToolSchema, error) {
 		}
 		out = append(out, llm.ToolSchema{Name: tool.Name, Description: tool.Description, Parameters: params})
 	}
-	if share {
+	if share && !scoped {
 		a.schemaVersion = a.pipeline.ToolVersion()
 		a.schemas = out
 	}

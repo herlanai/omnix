@@ -6,7 +6,7 @@ omnix 是在 Go 进程内运行的 Agent SDK，以事件日志组织执行状态
 
 ## 开始使用
 
-使用 Go 1.25 或更新版本，版本要求见 [go.mod](../../go.mod)。在已有 Go 模块中添加 SDK：
+使用 Go 1.26.6 或更新版本，版本要求见 [go.mod](../../go.mod)。在已有 Go 模块中添加 SDK：
 
 ```sh
 go get github.com/herlanai/omnix
@@ -26,6 +26,7 @@ go run ./examples/agent_loop
 | --- | --- |
 | [运行时架构](architecture.md) | Turn/Step 执行、事件、投影以及组件职责。 |
 | [运行 Agent](agent.md) | 构造、提交请求、读取结果、取消和关闭。 |
+| [工作区编程 Agent](coding.md) | 搜索、读取、受保护的文件修改和项目指引。 |
 | [工具与执行策略](tools.md) | Schema、注册表、流水线、上下文、审批和沙箱边界。 |
 | [会话持久化](persistence.md) | JSONL 检查点与恢复、SQLite 写入和搜索、加载投影。 |
 | [用量与性能观测](observability.md) | 采集适配器用量、解释缓存计数、接入遥测和运行基准。 |

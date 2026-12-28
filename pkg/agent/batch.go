@@ -49,7 +49,7 @@ func (a *Agent) executeBatch(ctx context.Context, batch []invocation) error {
 		end := start
 		for end < len(batch) {
 			c := &batch[end]
-			if !c.resolved && ctx.Err() == nil && a.pipeline != nil {
+			if !c.resolved && ctx.Err() == nil && a.pipeline != nil && tools.ToolAllowed(ctx, c.data.Tool) {
 				c.resolved = true
 				c.tool = a.findTool(c.data.Tool)
 			}

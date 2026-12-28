@@ -82,6 +82,14 @@ user: Hello, omnix!
 
 `WhenIdle` 的上下文超时只会结束等待。执行的取消由运行上下文或 `Cancel` 控制，工具实现需要响应自己的上下文。
 
+### 试用编程 Agent
+
+```sh
+go run ./examples/coding
+```
+
+离线示例在临时 Go 项目中搜索代码、修复一个函数、新建回归测试，并实际运行 `go test`。传入 `-root` 和任务可接入 DeepSeek，默认只读。写入需要显式设置 `-write`。请先阅读[工作区范围与项目指引](docs/zh-CN/coding.md)。
+
 ### 体验 DeepSeek 适配器
 
 聊天示例会发起真实 API 请求，需要提供自己的凭证：
@@ -121,6 +129,7 @@ Agent turn / step loop <----> LLM adapter
 | 领域 | 包 | 职责 |
 | --- | --- | --- |
 | 运行时 | [`agent`](pkg/agent)、[`session`](pkg/session)、[`eventbus`](pkg/eventbus) | 执行生命周期、事件历史、投影、通知 |
+| 编程 | [`coding`](pkg/coding) | 工作区工具、文件版本校验、分层项目指引 |
 | 模型访问 | [`llm`](pkg/llm)、[`provider_deepseek`](pkg/llm/provider_deepseek) | 适配器接口、流式响应、用量、错误分类 |
 | 工具 | [`tools`](pkg/tools)、[`approval`](pkg/approval)、[`sandbox`](pkg/sandbox) | 参数 Schema、中间件、访问决策、执行约束 |
 | 规划 | [`goal`](pkg/goal)、[`todo`](pkg/todo)、[`plan`](pkg/plan)、[`skills`](pkg/skills) | 目标状态、待办、计划模式、技能发现 |
@@ -136,6 +145,7 @@ Agent turn / step loop <----> LLM adapter
 | 命令 | 内容 |
 | --- | --- |
 | `go run ./examples/tutorial` | 事件、投影与目标工具校验 |
+| `go run ./examples/coding` | [编程示例](examples/coding)使用临时目录验证搜索、读取、编辑与新建文件 |
 | `go run ./examples/harness` | [离线示例](examples/harness/main.go)演示限流重试、并发查询、切换模型与汇总结果 |
 | `go run ./examples/agent_loop` | 使用脚本化适配器完成模型请求、工具执行和轮次结束 |
 | `go run ./examples/usage` | SDK 组件与 JSONL 持久化 |

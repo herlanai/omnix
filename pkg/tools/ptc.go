@@ -64,7 +64,7 @@ func NewRunCodeTool(runtime coderuntime.Runtime, lookup ToolLookup, pipeline *Pi
 			}
 			name, _ := m["name"].(string)
 			toolArgs, _ := m["arguments"].(map[string]any)
-			return invokeToolInProgram(c, lookup, pipeline, name, toolArgs)
+			return invokeToolInProgram(inheritScope(c, ctx), lookup, pipeline, name, toolArgs)
 		}
 
 		res, err := runtime.Run(&coderuntime.RunRequest{
@@ -92,8 +92,11 @@ func NewRunCodeTool(runtime coderuntime.Runtime, lookup ToolLookup, pipeline *Pi
 // invokeToolInProgram runs a programmatic tool call through permission, sandbox, and guard
 // middleware.
 func invokeToolInProgram(ctx context.Context, lookup ToolLookup, pipeline *Pipeline, name string, args map[string]any) (any, error) {
+	if !ToolAllowed(ctx, name) {
+		return nil, unavailable(name)
+	}
 	tool, ok := lookup(name)
-	if !ok {
+	if !ok || tool == nil {
 		return nil, fmt.Errorf("unknown tool %q", name)
 	}
 	req := &ToolCallRequest{
@@ -102,11 +105,10 @@ func invokeToolInProgram(ctx context.Context, lookup ToolLookup, pipeline *Pipel
 		Input:  args,
 	}
 	if pipeline == nil {
-		pipeline = NewPipeline().WithTool(tool)
-	} else {
-		// Copy the shared pipeline before attaching the tool implementation.
-		pipeline = pipeline.WithTool(tool)
+		pipeline = NewPipeline()
 	}
+	// Pass the implementation directly. Registering it would expose the
+	// program's private tools in later model requests and race other calls.
 	result := pipeline.Run(ctx, req, tool)
 	if result.IsError {
 		return nil, fmt.Errorf("%s", result.Error)

@@ -149,8 +149,18 @@ var ErrNoPrefix = errors.New("compaction: no safe prefix")
 // Compact summarizes visible history only. KeepTail counts actual messages,
 // ignoring stream chunks, status events and other bookkeeping.
 func (c *Compactor) Compact(ctx context.Context, events []session.SessionEvent) (Result, error) {
+	return c.compact(ctx, events, false)
+}
+
+// CompactOverflow responds to a provider's context rejection even below the
+// estimated threshold. Keep the same protected tail and require a size saving.
+func (c *Compactor) CompactOverflow(ctx context.Context, events []session.SessionEvent) (Result, error) {
+	return c.compact(ctx, events, true)
+}
+
+func (c *Compactor) compact(ctx context.Context, events []session.SessionEvent, overflow bool) (Result, error) {
 	visible := session.EffectiveEvents(events)
-	if !c.OverBudget(EstimateTokens(visible)) {
+	if !overflow && !c.OverBudget(EstimateTokens(visible)) {
 		return Result{}, fmt.Errorf("compaction: below token threshold, no need to compact")
 	}
 	cut := len(visible)
@@ -221,6 +231,19 @@ func (c *Compactor) Compact(ctx context.Context, events []session.SessionEvent) 
 		Type:      session.EventAssistantMessage,
 		Data:      session.AssistantMessageData{Content: summary},
 		SurfaceOp: session.NewReplaceOp(start, end, nil),
+	}
+	if overflow {
+		// Titles and context bookkeeping don't enter the model conversation.
+		previous := 0
+		for _, ev := range oldForSummary {
+			switch ev.Data.(type) {
+			case session.UserMessageData, session.AssistantMessageData, session.ToolCallData, session.ToolResultData, session.ToolErrorData:
+				previous += tokenEstimate(ev)
+			}
+		}
+		if tokenEstimate(replacement) >= previous {
+			return Result{}, ErrNoPrefix
+		}
 	}
 	// Source events stay immutable; appending the replacement completes compaction.
 	effective := append(append([]session.SessionEvent(nil), events...), replacement)

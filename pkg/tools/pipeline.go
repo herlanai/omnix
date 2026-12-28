@@ -256,6 +256,12 @@ func (p *Pipeline) dispatch(ctx context.Context, ec *ExecContext, tool *Tool) {
 		if tool == nil {
 			tool = p.Lookup(ec.Request.Tool)
 		}
+		// Middleware may have changed the request or a resolver may have
+		// supplied an implementation under a different name.
+		ec.Ctx = inheritScope(ec.Ctx, ctx)
+		if !ToolAllowed(ec.Ctx, ec.Request.Tool) || (tool != nil && !ToolAllowed(ec.Ctx, tool.Name)) {
+			return unavailable(ec.Request.Tool)
+		}
 		if tool != nil && tool.Schema != nil {
 			if err := tool.Schema.Validate(ec.Request.Input); err != nil {
 				return err
@@ -280,6 +286,10 @@ func (p *Pipeline) runStages(ctx context.Context, ec *ExecContext, tool *Tool) *
 	}
 	if ctx.Err() != nil {
 		return AbortedBeforeDispatchResult(ec.Request.CallID)
+	}
+	if !ToolAllowed(ctx, ec.Request.Tool) {
+		fail(unavailable(ec.Request.Tool))
+		return ec.Result
 	}
 	if fail(p.pre.Run(ctx, ec)) {
 		return ec.Result

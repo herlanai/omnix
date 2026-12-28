@@ -124,6 +124,22 @@ The [offline example](../../examples/harness/main.go) combines two providers in 
 - Pass a pointer to an `llm.DefaultRetryConfig()` value via `AgentOptions.Retry` to retry overload or rate limits before any stream output. Retries are disabled by default. Inspect `llm/retry`, `llm/error` and `llm/done` for attempts, failure kinds and usage. Tools are never automatically retried.
 - Enable offline summaries with `SetCompactor(compaction.New(cfg, nil))`. Passing `&compaction.LLMEngine{Adapter: adapter, Model: model}` explicitly sends prior conversation and tool inputs and outputs to that model and may incur charges. Summary usage is separate from main request telemetry. Failures keep the original context. The estimated threshold protects the latest user instruction and paired tool calls.
 
+## Choose tools per step
+
+Set `PreStepDecision.AllowedTools` in `SetPreStep`. For example, use `[]string{"list_files", "search_files", "read_file"}` for the first step of a [coding agent](coding.md) to inspect a workspace before editing. Use registered names only. Unknown entries interrupt the turn before a request is sent. An empty slice `[]string{}` disables all tools. Nil inherits normal access. Decide afresh for each step. The `agent/pre-step` event records the selection.
+
+The allowlist covers model-visible schemas, pipeline execution and nested calls through `run_code`. Disallowed calls return paired error results so the model can adjust. Use `tools.WithAllowedTools(ctx, names)` on a parent context to set an upper bound. Child scopes can only narrow it. The policy controls names. Hosts still control the operations each tool can perform.
+
+## Recover from a context rejection
+
+Inspired by [Pi's overflow handling](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/src/core/agent-session.ts), `AgentOptions.RecoverContextOverflow = true` permits one extra, shorter request per step. This option defaults to off. The attempt is independent of rate-limit and overload backoff, appears as `llm/retry` and may incur additional charges.
+
+1. Recovery requires an explicit `llm.FailContextOverflow`, no emitted chunks and a live context.
+2. A compactor installed with `SetCompactor` can summarize older history below its normal threshold. It still protects the latest instruction, `KeepTail` and paired tool calls. The summary must lower estimated usage.
+3. Without a usable summary, the retry copy caps each long tool result at 1,024 Unicode code points, preserving both ends and call IDs. If nothing shrinks, the original failure stands. The retry preserves the model, system prompt and tool scope. Previously executed tools are never replayed.
+
+The DeepSeek adapter delivers tool calls only after receiving `[DONE]` and validating the full batch. Premature EOF, malformed frames and length stops fail the request. Unclassified HTTP 400/422 responses map to `unknown` and do not trigger compaction.
+
 ## Verify the contract
 
 See the [agent implementation](../../pkg/agent/agent.go), [lifecycle and replay tests](../../pkg/agent/agent_test.go), and [offline tool-loop example](../../examples/agent_loop/main.go).

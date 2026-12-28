@@ -159,20 +159,25 @@ func (h *requestHistory) update(log *session.SessionLog) {
 	if rebuild {
 		delta = session.ConversationEvents(delta)
 	}
+	h.limitResults(delta)
+	h.tokens += compaction.EstimateTokens(delta)
+	h.messages = appendMessages(h.messages, delta)
+}
+
+// limitResults edits only private event snapshots returned by EventsAfter.
+func (h *requestHistory) limitResults(events []session.SessionEvent) {
 	if limit := h.maxResultRunes; limit > 0 {
-		for i, ev := range delta {
+		for i, ev := range events {
 			switch d := ev.Data.(type) {
 			case session.ToolResultData:
 				d.Output = preview(d.Output, limit)
-				delta[i].Data = d
+				events[i].Data = d
 			case session.ToolErrorData:
 				d.Error = preview(d.Error, limit)
-				delta[i].Data = d
+				events[i].Data = d
 			}
 		}
 	}
-	h.tokens += compaction.EstimateTokens(delta)
-	h.messages = appendMessages(h.messages, delta)
 }
 
 func (h *requestHistory) read(log *session.SessionLog, share bool) []llm.Message {

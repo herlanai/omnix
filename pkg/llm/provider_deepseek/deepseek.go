@@ -14,14 +14,13 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/herlanai/omnix/pkg/brand"
 	"github.com/herlanai/omnix/pkg/credentials"
@@ -256,8 +255,10 @@ type chatToolCallFunction struct {
 
 // sseChunk represents one SSE data payload.
 type sseChunk struct {
+	Error   *json.RawMessage `json:"error"`
 	Choices []struct {
-		Delta struct {
+		FinishReason string `json:"finish_reason"`
+		Delta        struct {
 			Content   string         `json:"content"`
 			Reasoning string         `json:"reasoning_content"`
 			ToolCalls []chatToolCall `json:"tool_calls"`
@@ -434,29 +435,32 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 		name, args strings.Builder
 	}
 	pending := map[int]*fragments{}
+	var hasContent, finished bool
 	finish := func() error {
 		if err := ctx.Err(); err != nil {
 			return &llm.LlmFailure{Kind: llm.FailOverload, Message: err.Error(), Cause: err}
 		}
-		indexes := make([]int, 0, len(pending))
-		for index := range pending {
-			indexes = append(indexes, index)
+		if !hasContent && len(pending) == 0 {
+			return &llm.LlmFailure{Kind: llm.FailEmptyResponse, Message: "deepseek: no text or tool calls"}
 		}
-		sort.Ints(indexes)
-		calls := make([]*llm.ToolCall, 0, len(indexes))
-		for _, index := range indexes {
+		// Validate the complete batch before exposing any call to the consumer.
+		// Missing indexes may indicate a dropped tool-call delta.
+		seen := make(map[string]bool, len(pending))
+		calls := make([]*llm.ToolCall, len(pending))
+		for index := range calls {
 			parts := pending[index]
-			tc := chatToolCall{ID: parts.id, Function: chatToolCallFunction{Name: parts.name.String(), Arguments: parts.args.String()}}
-			if tc.ID == "" || tc.Function.Name == "" {
+			if parts == nil || strings.TrimSpace(parts.id) == "" || strings.TrimSpace(parts.name.String()) == "" {
 				return fmt.Errorf("deepseek: incomplete tool call at index %d", index)
 			}
-			input := map[string]any{}
-			if tc.Function.Arguments != "" {
-				if err := json.Unmarshal([]byte(tc.Function.Arguments), &input); err != nil || input == nil {
-					return fmt.Errorf("deepseek: invalid arguments for tool %q", tc.Function.Name)
-				}
+			if seen[parts.id] {
+				return fmt.Errorf("deepseek: duplicate tool call ID at index %d", index)
 			}
-			calls = append(calls, &llm.ToolCall{ID: tc.ID, Name: tc.Function.Name, Input: input})
+			seen[parts.id] = true
+			var input map[string]any
+			if err := json.Unmarshal([]byte(parts.args.String()), &input); err != nil || input == nil {
+				return fmt.Errorf("deepseek: invalid arguments for tool %q", parts.name.String())
+			}
+			calls[index] = &llm.ToolCall{ID: parts.id, Name: parts.name.String(), Input: input}
 		}
 		if cb != nil {
 			for _, call := range calls {
@@ -479,15 +483,16 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 				Cause:   ctx.Err(),
 			}
 		case res, ok := <-ch:
-			if !ok {
-				// The scanner may close without a done result after [DONE] or cancellation.
-				return usage, finish()
-			}
-			if res.done {
-				if res.err != nil {
-					return usage, &llm.LlmFailure{Kind: llm.FailOverload, Message: res.err.Error(), Cause: res.err}
+			if !ok || res.done {
+				// Only [DONE] commits a response. A clean transport EOF can still
+				// truncate a multi-call step between two valid JSON objects.
+				err := res.err
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				} else if err == nil {
+					err = io.ErrUnexpectedEOF
 				}
-				return usage, finish()
+				return usage, &llm.LlmFailure{Kind: llm.FailOverload, Message: "deepseek: stream ended before [DONE]: " + err.Error(), Cause: err}
 			}
 			// Process one SSE line.
 			line := strings.TrimSpace(res.line)
@@ -502,9 +507,17 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 				return usage, finish()
 			}
 
+			if !utf8.ValidString(data) {
+				return usage, fmt.Errorf("deepseek: invalid UTF-8 in SSE data")
+			}
 			var chunk sseChunk
 			if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 				return usage, fmt.Errorf("deepseek: malformed SSE data: %w", err)
+			}
+			if chunk.Error != nil {
+				failure := llm.NewProviderFailure(string(*chunk.Error))
+				failure.Message = "deepseek: provider reported an error while streaming"
+				return usage, failure
 			}
 			// Parse usage.
 			if chunk.Usage != nil {
@@ -516,22 +529,39 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 				}
 			}
 			if len(chunk.Choices) == 0 {
+				if chunk.Usage == nil {
+					return usage, fmt.Errorf("deepseek: SSE data missing choice or usage")
+				}
 				continue
 			}
-			delta := chunk.Choices[0].Delta
+			if len(chunk.Choices) != 1 {
+				return usage, fmt.Errorf("deepseek: expected one streamed choice, got %d", len(chunk.Choices))
+			}
+			if finished {
+				return usage, fmt.Errorf("deepseek: unexpected choice after finish_reason")
+			}
+			choice := chunk.Choices[0]
+			delta := choice.Delta
 			for _, tc := range delta.ToolCalls {
+				if tc.Type != "" && tc.Type != "function" {
+					return usage, fmt.Errorf("deepseek: unsupported tool type %q", tc.Type)
+				}
 				acc := pending[tc.Index]
 				if acc == nil {
 					acc = &fragments{}
 					pending[tc.Index] = acc
 				}
 				if tc.ID != "" {
+					if acc.id != "" && acc.id != tc.ID {
+						return usage, fmt.Errorf("deepseek: conflicting tool call IDs at index %d", tc.Index)
+					}
 					acc.id = tc.ID
 				}
 				acc.name.WriteString(tc.Function.Name)
 				acc.args.WriteString(tc.Function.Arguments)
 			}
 
+			hasContent = hasContent || delta.Content != ""
 			if cb != nil {
 				if delta.Reasoning != "" {
 					cb(llm.StreamChunk{Kind: llm.ChunkReasoning, Reasoning: delta.Reasoning})
@@ -539,7 +569,21 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 				if delta.Content != "" {
 					cb(llm.StreamChunk{Kind: llm.ChunkText, Text: delta.Content})
 				}
-
+			}
+			finished = choice.FinishReason != ""
+			switch choice.FinishReason {
+			case "", "stop":
+			case "tool_calls":
+				if len(pending) == 0 {
+					return usage, fmt.Errorf("deepseek: missing tool calls")
+				}
+			case "content_filter":
+				return usage, &llm.LlmFailure{Kind: llm.FailResponseRefusal, Message: "deepseek: response filtered"}
+			case "insufficient_system_resource":
+				return usage, &llm.LlmFailure{Kind: llm.FailOverload, Message: "deepseek: insufficient system resources"}
+			default:
+				// A length limit can be an output cap, not a context overflow.
+				return usage, fmt.Errorf("deepseek: incomplete response (finish_reason=%q)", choice.FinishReason)
 			}
 		}
 	}
@@ -548,7 +592,7 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 // Error mapping.
 
 // mapHTTPError maps status codes to stable LlmFailure categories.
-// 401/403 map to invalid-credential (R04); other cases include rate-limit
+// 401 maps to invalid-credential (R04); other cases include rate-limit
 // and overload. Provider body details allow more precise classification.
 func (d *DeepSeek) mapHTTPError(status int) *llm.LlmFailure {
 	switch {
@@ -559,7 +603,9 @@ func (d *DeepSeek) mapHTTPError(status int) *llm.LlmFailure {
 	case status >= 500:
 		return &llm.LlmFailure{Kind: llm.FailOverload, Message: fmt.Sprintf("http %d server overload", status)}
 	case status == 400 || status == 422:
-		return &llm.LlmFailure{Kind: llm.FailContextOverflow, Message: fmt.Sprintf("http %d bad request (possible context overflow)", status)}
+		// A schema or parameter error should not trigger compaction. Only a
+		// provider detail recognized by mapHTTPErrorBody can establish overflow.
+		return &llm.LlmFailure{Kind: "unknown", Message: fmt.Sprintf("http %d bad request", status)}
 	default:
 		return &llm.LlmFailure{Kind: llm.FailResponseRefusal, Message: fmt.Sprintf("http %d", status)}
 	}
@@ -585,6 +631,3 @@ func (d *DeepSeek) mapHTTPErrorBody(status int, body string) *llm.LlmFailure {
 	f.Message = fmt.Sprintf("%s (body: %s)", f.Message, snippet)
 	return f
 }
-
-// Retain an explicit errors reference for future errors.Is usage.
-var _ = errors.New

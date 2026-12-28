@@ -82,6 +82,14 @@ The execution lifecycle is asynchronous:
 
 A timeout on `WhenIdle` stops waiting. Execution cancellation is controlled by the run context or `Cancel`. Tool implementations must honor their context.
 
+### Try the coding agent
+
+```sh
+go run ./examples/coding
+```
+
+The offline demo searches a temporary Go project, fixes a function, adds a regression test and runs `go test`. Supply `-root` and a task to use DeepSeek. Live mode is read-only unless you pass `-write`. Review [workspace access and project guidance](docs/en/coding.md) first.
+
 ### Try the DeepSeek adapter
 
 The chat example makes live API requests and requires your own credentials:
@@ -121,6 +129,7 @@ A turn can contain several model/tool steps. Events preserve what happened, proj
 | Area | Packages | Purpose |
 | --- | --- | --- |
 | Runtime | [`agent`](pkg/agent), [`session`](pkg/session), [`eventbus`](pkg/eventbus) | Execution lifecycle, event history, projections, notifications |
+| Coding | [`coding`](pkg/coding) | Workspace tools, file version checks and layered project guidance |
 | Model access | [`llm`](pkg/llm), [`provider_deepseek`](pkg/llm/provider_deepseek) | Adapter contract, streaming, usage, failure classification |
 | Tools | [`tools`](pkg/tools), [`approval`](pkg/approval), [`sandbox`](pkg/sandbox) | Schemas, middleware, access decisions, execution confinement |
 | Planning | [`goal`](pkg/goal), [`todo`](pkg/todo), [`plan`](pkg/plan), [`skills`](pkg/skills) | Goal state, task lists, plan mode, skill discovery |
@@ -136,6 +145,7 @@ Run each command from the repository root.
 | Command | Demonstrates |
 | --- | --- |
 | `go run ./examples/tutorial` | Events, projections, and goal-tool validation |
+| `go run ./examples/coding` | [Coding example](examples/coding) with local search, reads, edits and file creation |
 | `go run ./examples/harness` | [Offline example](examples/harness/main.go) with a rate-limit retry, parallel lookups and a model switch |
 | `go run ./examples/agent_loop` | Model requests, tool execution, and turn completion with a scripted adapter |
 | `go run ./examples/usage` | SDK components and JSONL persistence |
