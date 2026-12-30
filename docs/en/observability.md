@@ -66,7 +66,7 @@ The [system assembler](../../pkg/sysprompt/sysprompt.go) orders sections by orde
 
 [`Pipeline.Tools()`](../../pkg/tools/pipeline.go) returns tools in lexical order. Direct adapter callers supply their own tool ordering. [`JsonSchemaNode.Marshal`](../../pkg/tools/schema.go) sorts `required`, but the agent uses a separate `json.Marshal(tool.Schema)` path; do not assume all paths normalize schema arrays.
 
-[`ChangeOnlyInjector`](../../pkg/sysprompt/context_injector.go) returns changed context text without appending events or persisting itself. The host must wire it into messages and restore its hash after restart. Give [`ContextRegistry`](../../pkg/sysprompt/context.go) fragments distinct order values because equal orders lack a deterministic name tie-breaker. [`skills.Injector`](../../pkg/skills/skills.go) compares catalog hashes; the separate discovery `Hash()` can miss same-length content changes.
+[`ChangeOnlyInjector`](../../pkg/sysprompt/context_injector.go) returns changed context text without appending events or persisting itself. The host must wire it into messages and restore its hash after restart. Give [`ContextRegistry`](../../pkg/sysprompt/context.go) fragments distinct order values because equal orders lack a deterministic name tie-breaker. [`skills.Injector`](../../pkg/skills/skills.go) compares hashes of the model-visible catalog. Discovery uses `Hash()` over the complete resolved snapshot, including permissions, scheduling guidance and same-length edits.
 
 Stable text does not guarantee provider cache hits. Local helpers cannot control cache retention, placement, tokenization, or billing. Report observed results with workload, sample count, model, and configuration boundaries rather than a universal percentage target.
 

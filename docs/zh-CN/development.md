@@ -2,7 +2,7 @@
 
 [文档索引](./README.md) · [English](../en/development.md)
 
-以下命令均在仓库根目录运行。模块路径为 `github.com/herlanai/omnix`，[go.mod](../../go.mod) 要求 Go 1.25 或更新版本。开始前安装 Go 工具链；首次获取缺失的模块依赖需要网络连接。
+以下命令均在仓库根目录运行。模块路径为 `github.com/herlanai/omnix`，[go.mod](../../go.mod) 要求 Go 1.26.6 或更新版本。开始前安装 Go 工具链。首次获取缺失的模块依赖需要网络连接。
 
 ## 找到相关代码
 

@@ -9,9 +9,12 @@ package skills
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -22,10 +25,12 @@ import (
 
 // Skill describes a skill.
 type Skill struct {
-	// Name is the source filename without its extension.
+	// Name is the directory name or the stem of a flat Markdown file.
 	Name string
-	// Description is a short summary from the first Markdown line or description field.
+	// Description defaults to the first Markdown line, or the name for scheduled skills.
 	Description string
+	// Schedule describes when a scheduler should consider this skill.
+	Schedule string
 	// Path identifies the source file.
 	Path string
 	// Rank indicates authority: project-omnix=0 is highest, bundled=5 is lowest.
@@ -56,92 +61,129 @@ type SkillLayer struct {
 	Rank int
 }
 
-// defaultLayers returns six project-based layers ordered by rank 0 through 5.
-func defaultLayers(root string) []SkillLayer {
-	home, _ := os.UserHomeDir()
-	return []SkillLayer{
-		{Title: "project-omnix", Dir: filepath.Join(root, ".omnix", "skills"), Rank: 0},
-		{Title: "project-agents", Dir: filepath.Join(root, ".agents", "skills"), Rank: 1},
-		{Title: "custom", Dir: filepath.Join(root, ".config", "skills"), Rank: 2},
-		{Title: "user-omnix", Dir: filepath.Join(home, ".omnix", "skills"), Rank: 3},
-		{Title: "user-agents", Dir: filepath.Join(home, ".agents", "skills"), Rank: 4},
-		{Title: "bundled", Dir: filepath.Join("internal", "skills"), Rank: 5},
+// source anchors project paths at their trusted parent. The two legacy home
+// layers remain flat-file only so upgrades never import new user-level skills.
+type source struct {
+	SkillLayer
+	base, relative string
+	flatOnly       bool
+}
+
+func projectSource(root, title, folder string, rank int) source {
+	rel := filepath.Join(folder, "skills")
+	return source{
+		SkillLayer: SkillLayer{Title: title, Dir: filepath.Join(root, rel), Rank: rank},
+		base:       filepath.Clean(root), relative: rel,
 	}
 }
 
-// SkillRegistry registers skills.
+// SkillRegistry stores the latest snapshot across ordered discovery layers.
 type SkillRegistry struct {
 	mu     sync.RWMutex
-	layers []SkillLayer
-	skills map[string]*Skill // Names mapped to the most authoritative skill.
+	layers []source
+	skills map[string]*Skill
 }
 
-// New creates a registry with six default layers.
+// NewProject limits discovery to this project's .omnix/skills and .agents/skills.
+// Call Scan or ScanChecked to load the files.
+func NewProject(root string) *SkillRegistry {
+	return &SkillRegistry{layers: []source{
+		projectSource(root, "project-omnix", ".omnix", 0),
+		projectSource(root, "project-agents", ".agents", 1),
+	}}
+}
+
+// New adds the traditional custom, user and bundled layers.
 func New(root string) *SkillRegistry {
-	return &SkillRegistry{
-		layers: defaultLayers(root),
-		skills: map[string]*Skill{},
+	r := NewProject(root)
+	r.layers = append(r.layers, projectSource(root, "custom", ".config", 2))
+	if home, err := os.UserHomeDir(); err == nil {
+		for i, dir := range []string{".omnix", ".agents"} {
+			layer := projectSource(home, "user-"+dir[1:], dir, i+3)
+			layer.flatOnly = true
+			r.layers = append(r.layers, layer)
+		}
 	}
+	r.AddLayer(SkillLayer{Title: "bundled", Dir: filepath.Join("internal", "skills"), Rank: 5})
+	return r
 }
 
-// AddLayer appends a custom layer.
+// AddLayer explicitly trusts an additional directory as a skill source.
 func (r *SkillRegistry) AddLayer(l SkillLayer) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.layers = append(r.layers, l)
+	r.layers = append(r.layers, source{SkillLayer: l, base: l.Dir})
 }
 
-// Layers returns the layers.
+// Layers returns a snapshot of configured sources.
 func (r *SkillRegistry) Layers() []SkillLayer {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]SkillLayer{}, r.layers...)
-}
-
-// Scan rescans all layer directories and keeps the most authoritative skill per name.
-func (r *SkillRegistry) Scan() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	merged := map[string]*Skill{}
-	// Scan layers in authority order. Retain an existing same-name skill when its
-	// rank is lower, since lower numeric ranks have greater authority.
-	layers := append([]SkillLayer{}, r.layers...)
-	// Stable-sort by authority, with lower ranks first.
-	sort.SliceStable(layers, func(i, j int) bool { return layers[i].Rank < layers[j].Rank })
-	for _, layer := range layers {
-		for _, skill := range scanDir(layer.Dir, layer.Rank) {
-			if existing, ok := merged[skill.Name]; ok && existing.Rank < skill.Rank {
-				// Do not overwrite a more authoritative skill.
-				continue
-			}
-			merged[skill.Name] = skill
-		}
-	}
-	r.skills = merged
-}
-
-// List returns all skills in lexical name order.
-func (r *SkillRegistry) List() []*Skill {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	names := make([]string, 0, len(r.skills))
-	for n := range r.skills {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	out := make([]*Skill, 0, len(names))
-	for _, n := range names {
-		out = append(out, r.skills[n])
+	out := make([]SkillLayer, len(r.layers))
+	for i, l := range r.layers {
+		out[i] = l.SkillLayer
 	}
 	return out
 }
 
-// Get looks up a skill, returning nil and false if absent.
+// Scan refreshes the registry and skips invalid entries.
+func (r *SkillRegistry) Scan() { _ = r.ScanChecked() }
+
+// ScanChecked also reports malformed or unreadable skills. The new snapshot
+// replaces the old one even on error so disabled or broken skills disappear.
+// Lower ranks win, then earlier layers, then a directory over a flat file.
+func (r *SkillRegistry) ScanChecked() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	merged := map[string]*Skill{}
+	layers := append([]source(nil), r.layers...)
+	sort.SliceStable(layers, func(i, j int) bool { return layers[i].Rank < layers[j].Rank })
+	var issues []error
+	for _, layer := range layers {
+		if err := layer.scan(merged); err != nil {
+			issues = append(issues, fmt.Errorf("skills: %s: %w", layer.Dir, err))
+		}
+	}
+	for name, s := range merged {
+		if s == nil {
+			delete(merged, name)
+		}
+	}
+	r.skills = merged
+	return errors.Join(issues...)
+}
+
+// List returns detached copies in lexical name order.
+func (r *SkillRegistry) List() []*Skill {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]*Skill, 0, len(r.skills))
+	for _, s := range r.skills {
+		snapshot := *s
+		out = append(out, &snapshot)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// Schedulable returns model-invocable skills with explicit scheduling guidance.
+// The guidance is natural language for the scheduler, not a timer expression.
+func (r *SkillRegistry) Schedulable() []*Skill {
+	return slices.DeleteFunc(r.List(), func(s *Skill) bool {
+		return !s.ModelInvocable || s.Schedule == ""
+	})
+}
+
+// Get returns a detached copy of a resolved skill.
 func (r *SkillRegistry) Get(name string) (*Skill, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	s, ok := r.skills[name]
-	return s, ok
+	if !ok {
+		return nil, false
+	}
+	snapshot := *s
+	return &snapshot, true
 }
 
 // Candidates returns discovered rank/locator pairs.
@@ -154,96 +196,24 @@ func (r *SkillRegistry) Candidates() []SkillCandidate {
 	return out
 }
 
-// scanDir discovers Markdown skill files in one layer directory.
-func scanDir(dir string, rank int) []*Skill {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	var out []*Skill
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
-			continue
-		}
-		path := filepath.Join(dir, e.Name())
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		name := strings.TrimSuffix(e.Name(), ".md")
-		s := parseSkill(name, path, string(data), rank)
-		if s != nil {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// parseSkill parses Markdown, extracting the first description line and remaining body.
-func parseSkill(name, path, text string, rank int) *Skill {
-	lines := strings.Split(text, "\n")
-	desc := ""
-	modelInv := true
-	userInv := true
-	var bodyLines []string
-	for _, ln := range lines {
-		trim := strings.TrimSpace(ln)
-		low := strings.ToLower(trim)
-		if strings.HasPrefix(low, "description") || strings.HasPrefix(low, "**description**") {
-			desc = strings.Trim(strings.TrimSpace(strings.SplitN(trim, ":", 2)[0]), "*")
-			continue
-		}
-		if strings.Contains(low, "model-invocable: false") {
-			modelInv = false
-			continue
-		}
-		if strings.Contains(low, "user-invocable: false") {
-			userInv = false
-			continue
-		}
-		bodyLines = append(bodyLines, ln)
-	}
-	if desc == "" && len(bodyLines) > 0 {
-		// Use the first nonempty line as the description.
-		for _, ln := range bodyLines {
-			if strings.TrimSpace(ln) != "" {
-				desc = strings.TrimSpace(ln)
-				break
-			}
-		}
-	}
-	return &Skill{
-		Name:           name,
-		Description:    desc,
-		Path:           path,
-		Rank:           rank,
-		ModelInvocable: modelInv,
-		UserInvocable:  userInv,
-		Content:        strings.Join(bodyLines, "\n"),
-	}
-}
-
-// Hash fingerprints skill names, ranks, and content lengths. Same-length
-// content changes do not alter this lightweight fingerprint.
+// Hash covers the whole resolved snapshot, including permissions, schedules
+// and same-length edits. CatalogHash only covers model-visible descriptions.
 func (r *SkillRegistry) Hash() string {
 	list := r.List()
 	if len(list) == 0 {
 		return "empty"
 	}
-	var sb strings.Builder
-	for _, s := range list {
-		sb.WriteString(fmt.Sprintf("%s@%d:%d:", s.Name, s.Rank, len(s.Content)))
-	}
-	// Combine ordered names and content lengths to detect changes.
-	return sb.String()
+	h := sha256.New()
+	_ = json.NewEncoder(h).Encode(list)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Stable skill catalog serialization and change-only injection (N04, D3).
 
-// CatalogText renders available_skills in lexical name order with fixed field
+// CatalogText lists model-invocable skills in lexical name order with fixed field
 // ordering and no randomness or timestamps, producing identical bytes across calls.
 func (r *SkillRegistry) CatalogText() string {
-	list := r.List() // Already in lexical name order.
+	list := slices.DeleteFunc(r.List(), func(s *Skill) bool { return !s.ModelInvocable })
 	if len(list) == 0 {
 		return ""
 	}
@@ -251,11 +221,11 @@ func (r *SkillRegistry) CatalogText() string {
 	sb.WriteString("<available_skills>\n")
 	for _, s := range list {
 		sb.WriteString("- ")
-		sb.WriteString(s.Name)
+		sb.WriteString(escapeText(s.Name))
 		sb.WriteString(" (rank ")
 		sb.WriteString(fmt.Sprint(s.Rank))
 		sb.WriteString("): ")
-		sb.WriteString(strings.TrimSpace(s.Description))
+		sb.WriteString(escapeText(strings.Join(strings.Fields(s.Description), " ")))
 		sb.WriteString("\n")
 	}
 	sb.WriteString("</available_skills>")
@@ -287,13 +257,14 @@ func NewInjector(r *SkillRegistry) *Injector {
 
 // MaybeInject returns and counts content on the first call or a catalog hash change.
 func (in *Injector) MaybeInject() (content string, injected bool) {
-	hash := in.registry.CatalogHash()
+	content = in.registry.CatalogText()
+	hash := catalogHashOf(content)
 	if hash == in.lastHash {
 		return "", false
 	}
 	in.lastHash = hash
 	in.injects++
-	return in.registry.CatalogText(), true
+	return content, true
 }
 
 // InjectCount returns the cumulative injection count.

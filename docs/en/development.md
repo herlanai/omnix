@@ -2,7 +2,7 @@
 
 [Documentation](./README.md) · [中文](../zh-CN/development.md)
 
-Run commands from the repository root. The module is `github.com/herlanai/omnix`; [go.mod](../../go.mod) requires Go 1.25 or newer. Install a Go toolchain before starting. Fetching missing module dependencies requires network access.
+Run commands from the repository root. The module `github.com/herlanai/omnix` requires Go 1.26.6 or newer, as specified in [go.mod](../../go.mod). Install a Go toolchain before starting. Fetching missing module dependencies requires network access.
 
 ## Find the relevant code
 

@@ -16,10 +16,13 @@ Set `DEEPSEEK_API_KEY` and optionally `DEEPSEEK_MODEL`. Run from the omnix repos
 
 ```sh
 go run ./examples/coding -root /path/to/project 'Find where the request timeout is set. Cite files and lines.'
+go run ./examples/coding -root /path/to/project -skills 'Use the review skill to check the API changes.'
 go run ./examples/coding -root /path/to/project -instructions . -write 'Fix the missing space in Greet and add a regression test.'
 ```
 
 Supplying a root and task contacts DeepSeek and may incur charges. Choose a directory whose contents the model may read. Requests can include the task, file contents, tool results and any project guidance you enable. Hidden files are accessible. Search exclusions provide no protection for secrets. Consider a separate working copy with credentials removed.
+
+Use `-skills` only with [trusted project skills](skill-orders.md). It advertises a catalog and lets the model request instructions with the `skill` tool. Loading instructions leaves file permissions unchanged. Disabling the catalog still lets file tools read files in the workspace.
 
 Live mode starts read-only. With `-write`, the model can edit and create files from the second step onward. Changes go directly to disk without per-call confirmation or automatic rollback. Live mode exposes no command execution tool and never runs project tests automatically. For interactive approval, add middleware to the host's [tool pipeline](tools.md).
 

@@ -39,7 +39,7 @@ func demo(ctx context.Context) error {
 		}
 	}
 	fmt.Println("Offline demo · scripted adapter · temporary Go project")
-	if err := execute(ctx, dir, ".", true, "Fix the missing space in Greet.", &script{}, "offline"); err != nil {
+	if err := execute(ctx, dir, ".", true, false, "Fix the missing space in Greet.", &script{}, "offline"); err != nil {
 		return err
 	}
 	// The host runs this fixed command only on the local, scripted fixture.

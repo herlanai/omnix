@@ -66,7 +66,7 @@ var _ llm.LLMAdapter = Adapter{}
 
 [`Pipeline.Tools()`](../../pkg/tools/pipeline.go)按工具名称字典序返回工具。直接调用适配器时，工具顺序由调用方决定。[`JsonSchemaNode.Marshal`](../../pkg/tools/schema.go)会对 `required` 排序，但 Agent 使用另一条 `json.Marshal(tool.Schema)` 路径，不能假定所有路径都规范化 Schema 数组。
 
-[`ChangeOnlyInjector`](../../pkg/sysprompt/context_injector.go)返回变化的上下文文本，不会自行追加事件或持久化。宿主需把它连接到消息，并在重启后恢复哈希。[`ContextRegistry`](../../pkg/sysprompt/context.go)的片段应使用不同 order，因为相同 order 没有确定的名称排序规则。[`skills.Injector`](../../pkg/skills/skills.go)比较目录哈希；另一个用于发现变更的 `Hash()` 可能漏掉长度相同的内容变化。
+[`ChangeOnlyInjector`](../../pkg/sysprompt/context_injector.go)返回变化的上下文文本，不会自行追加事件或持久化。宿主需把它连接到消息，并在重启后恢复哈希。[`ContextRegistry`](../../pkg/sysprompt/context.go)的片段应使用不同 order，因为相同 order 没有确定的名称排序规则。[`skills.Injector`](../../pkg/skills/skills.go)比较模型可见的目录哈希。技能发现使用 `Hash()` 比较解析后的完整快照，能识别权限、调度条件及等长正文的变化。
 
 稳定文本不保证服务商缓存命中。本地辅助组件不能控制缓存保留时间、分布、分词或计费。报告结果时应注明工作负载、样本数、模型和配置边界，而不是给出通用百分比目标。
 

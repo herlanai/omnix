@@ -90,6 +90,14 @@ go run ./examples/coding
 
 The offline demo searches a temporary Go project, fixes a function, adds a regression test and runs `go test`. Supply `-root` and a task to use DeepSeek. Live mode is read-only unless you pass `-write`. Review [workspace access and project guidance](docs/en/coding.md) first.
 
+### Coordinate agents with project skills
+
+```sh
+go run ./examples/skill_order
+```
+
+Two agents read client and server code in parallel. The host verifies their citations before a reviewer compares the routes without file access. This demo runs offline. See [project skills and multi-stage orders](docs/en/skill-orders.md) for model planning, tool permissions and retrying failed stages.
+
 ### Try the DeepSeek adapter
 
 The chat example makes live API requests and requires your own credentials:
@@ -151,6 +159,7 @@ Run each command from the repository root.
 | `go run ./examples/usage` | SDK components and JSONL persistence |
 | `go run ./examples/todo` | Todo writes and derived state |
 | `go run ./examples/workflow` | Sequential and parallel orchestration |
+| `go run ./examples/skill_order` | [Project skills](examples/skill_order) with parallel inspection and verified handoffs |
 | `go run ./examples/subagent` | Child-agent backends and lifecycle |
 | `go run ./examples/sandbox_approval` | Sandbox-mode and approval-policy resolution |
 | `go run ./examples/mcp` | MCP tool bridging with an in-memory transport |

@@ -34,7 +34,7 @@ func RenderContent(name, provider, body string) string {
 	b.WriteString(escapeText(provider))
 	b.WriteString("\".\nLoad referenced resources only as needed.\n</skill_resources>\n\n")
 	b.WriteString("<skill_instructions>\n")
-	b.WriteString(body)
+	b.WriteString(escapeText(body))
 	b.WriteString("\n</skill_instructions>\n</skill_content>")
 	return b.String()
 }

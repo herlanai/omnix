@@ -1,0 +1,5 @@
+# Keep the embedded demo skills when .agents is globally ignored.
+!/.agents/
+!/.agents/skills/
+!/.agents/skills/*/
+!/.agents/skills/*/SKILL.md

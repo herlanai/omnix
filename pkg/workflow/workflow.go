@@ -7,8 +7,11 @@ package workflow
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // Steps and results.
@@ -27,22 +30,12 @@ type Result struct {
 	Name      string   `json:"name"`
 	Outputs   []string `json:"outputs"`   // Step outputs in order.
 	Cancelled bool     `json:"cancelled"` // Whether execution was canceled.
+	err       error
 }
 
-// Errors returns the first execution error, or nil.
-func (r *Result) Errors() error {
-	for _, o := range r.Outputs {
-		if s, ok := unwrapErr(o); ok {
-			return s
-		}
-	}
-	return nil
-}
-
-// unwrapErr recovers an error placeholder from output.
-func unwrapErr(o string) (error, bool) {
-	return nil, false // Text output contains no embedded error.
-}
+// Errors returns the same error as Run, joining parallel failures in step
+// order. This error belongs to the live run and is omitted from JSON.
+func (r *Result) Errors() error { return r.err }
 
 // ============================================================================
 // Workflow
@@ -81,6 +74,9 @@ func Agent(name, backendName, input string, spawn SpawnAgentFunc) *Step {
 	return &Step{
 		Name: name,
 		Run: func(ctx context.Context) (string, error) {
+			if spawn == nil {
+				return "", errors.New("missing agent spawner")
+			}
 			return spawn(ctx, backendName, input)
 		},
 	}
@@ -88,6 +84,11 @@ func Agent(name, backendName, input string, spawn SpawnAgentFunc) *Step {
 
 // Seq wraps a nested workflow as one step for aggregation in a larger workflow.
 func Seq(w *Workflow) *Step {
+	if w == nil {
+		return &Step{Run: func(context.Context) (string, error) {
+			return "", errors.New("missing nested workflow")
+		}}
+	}
 	return &Step{
 		Name: w.Name,
 		Run: func(ctx context.Context) (string, error) {
@@ -95,14 +96,7 @@ func Seq(w *Workflow) *Step {
 			if err != nil {
 				return "", err
 			}
-			out := ""
-			for i, o := range res.Outputs {
-				if i > 0 {
-					out += ","
-				}
-				out += o
-			}
-			return out, nil
+			return strings.Join(res.Outputs, ","), nil
 		},
 	}
 }
@@ -116,56 +110,90 @@ type SpawnAgentFunc func(ctx context.Context, backendName, input string) (string
 
 // Run executes the workflow and aggregates results, cascading ctx cancellation.
 func (w *Workflow) Run(ctx context.Context) (*Result, error) {
-	res := &Result{Name: w.Name}
-	switch w.Mode {
-	case ModeParallel:
-		return w.runParallel(ctx, res)
-	default: // ModePipeline
-		return w.runPipeline(ctx, res)
-	}
+	return w.RunLimit(ctx, 0)
 }
 
-// runPipeline executes steps sequentially.
-func (w *Workflow) runPipeline(ctx context.Context, res *Result) (*Result, error) {
-	for _, s := range w.Steps {
-		if err := ctx.Err(); err != nil {
-			res.Cancelled = true
-			return res, err
-		}
-		out, err := s.Run(ctx)
-		if err == nil {
+// RunLimit caps the number of concurrently running direct steps of a Parallel
+// workflow. A nonpositive limit allows all steps to run concurrently. Independent
+// steps continue after a sibling fails. Cancellation stops dispatch and waits
+// for active steps to return, leaving unstarted parallel output slots empty.
+func (w *Workflow) RunLimit(ctx context.Context, maxParallel int) (*Result, error) {
+	res := &Result{Name: w.Name}
+	if w.Mode == ModeParallel {
+		res.Outputs, res.err = w.runParallel(ctx, maxParallel)
+	} else {
+		for i, step := range w.Steps {
+			if ctx.Err() != nil {
+				break
+			}
+			out, err := executeStep(ctx, i, step)
 			res.Outputs = append(res.Outputs, out)
-		} else {
-			res.Outputs = append(res.Outputs, fmt.Sprintf("[%s:error %v]", s.Name, err))
-		}
-		// A failed step short-circuits the sequential pipeline.
-		if err != nil {
-			return res, err
+			if err != nil {
+				res.err = err
+				break
+			}
 		}
 	}
-	return res, nil
+	if err := ctx.Err(); err != nil {
+		res.Cancelled = true
+		if !errors.Is(res.err, err) {
+			res.err = errors.Join(res.err, err)
+		}
+	}
+	return res, res.err
+}
+
+// executeStep keeps the original diagnostic format while retaining the cause.
+func executeStep(ctx context.Context, index int, step *Step) (out string, err error) {
+	name := ""
+	if step != nil {
+		name = step.Name
+	}
+	if name == "" {
+		name = fmt.Sprintf("step %d", index+1)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			if cause, ok := p.(error); ok {
+				err = fmt.Errorf("panic: %w", cause)
+			} else {
+				err = fmt.Errorf("panic: %v", p)
+			}
+		}
+		if err != nil {
+			err = fmt.Errorf("[%s:error %w]", name, err)
+			out = err.Error()
+		}
+	}()
+	if step == nil || step.Run == nil {
+		return "", errors.New("missing step implementation")
+	}
+	return step.Run(ctx)
 }
 
 // runParallel executes steps concurrently and preserves output order.
-func (w *Workflow) runParallel(ctx context.Context, res *Result) (*Result, error) {
+func (w *Workflow) runParallel(ctx context.Context, limit int) ([]string, error) {
+	if limit <= 0 || limit > len(w.Steps) {
+		limit = len(w.Steps)
+	}
 	outputs := make([]string, len(w.Steps))
+	errs := make([]error, len(w.Steps))
+	var next atomic.Int64
 	var wg sync.WaitGroup
-	for i, s := range w.Steps {
-		wg.Add(1)
-		go func(idx int, step *Step) {
-			defer wg.Done()
-			out, err := step.Run(ctx)
-			if err != nil {
-				outputs[idx] = fmt.Sprintf("[%s:error %v]", step.Name, err)
-				return
+	for range limit {
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			for {
+				i := int(next.Add(1) - 1)
+				if i >= len(w.Steps) || ctx.Err() != nil {
+					return
+				}
+				outputs[i], errs[i] = executeStep(ctx, i, w.Steps[i])
 			}
-			outputs[idx] = out
-		}(i, s)
+		})
 	}
 	wg.Wait()
-	if err := ctx.Err(); err != nil {
-		res.Cancelled = true
-	}
-	res.Outputs = outputs
-	return res, nil
+	return outputs, errors.Join(errs...)
 }

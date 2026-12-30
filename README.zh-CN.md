@@ -90,6 +90,14 @@ go run ./examples/coding
 
 离线示例在临时 Go 项目中搜索代码、修复一个函数、新建回归测试，并实际运行 `go test`。传入 `-root` 和任务可接入 DeepSeek，默认只读。写入需要显式设置 `-write`。请先阅读[工作区范围与项目指引](docs/zh-CN/coding.md)。
 
+### 用项目技能协调多个 Agent
+
+```sh
+go run ./examples/skill_order
+```
+
+两个 Agent 并行读取客户端和服务端代码。宿主核对引用的文件和行号后，第三个没有文件访问权限的 Agent 比对接口路径。示例可离线运行。模型规划、工具授权和失败重试见[项目技能与分阶段任务](docs/zh-CN/skill-orders.md)。
+
 ### 体验 DeepSeek 适配器
 
 聊天示例会发起真实 API 请求，需要提供自己的凭证：
@@ -151,6 +159,7 @@ Agent turn / step loop <----> LLM adapter
 | `go run ./examples/usage` | SDK 组件与 JSONL 持久化 |
 | `go run ./examples/todo` | 待办写入与状态派生 |
 | `go run ./examples/workflow` | 串行与并行编排 |
+| `go run ./examples/skill_order` | 用[项目技能](examples/skill_order)并行检查代码，验收通过后交接结果 |
 | `go run ./examples/subagent` | 子代理后端与生命周期 |
 | `go run ./examples/sandbox_approval` | 沙箱模式与审批策略解析 |
 | `go run ./examples/mcp` | 使用内存传输实现 MCP 工具桥接 |

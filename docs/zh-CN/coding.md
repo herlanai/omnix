@@ -16,10 +16,13 @@ go run ./examples/coding
 
 ```sh
 go run ./examples/coding -root /path/to/project '找出请求超时在哪里设置，列出文件和行号'
+go run ./examples/coding -root /path/to/project -skills '使用 review 技能检查 API 改动'
 go run ./examples/coding -root /path/to/project -instructions . -write '修复 Greet 漏掉空格的问题，补一条回归测试'
 ```
 
 指定 `-root` 和任务后会调用 DeepSeek，可能产生费用。只选择允许模型读取的项目目录。工具结果、任务和显式加载的项目指引会发送给模型。隐藏文件也可能被读取，遍历忽略规则不能保护密钥。建议在去掉凭证的独立工作副本上操作。
+
+仅在信任[项目技能](skill-orders.md)时使用 `-skills`。该选项把目录提供给模型，允许它调用 `skill` 工具按需加载正文。加载技能不改变文件权限。关闭技能目录后，文件工具仍能读取工作区内的文件。
 
 默认只读。`-write` 允许模型从第二步开始编辑和新建文件，直接写入磁盘，无逐次确认或自动回滚。真实项目模式没有命令执行工具，也不会自动运行项目测试。需要单次审批时，在宿主的[工具流水线](tools.md)中配置审批中间件。
 
