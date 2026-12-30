@@ -76,6 +76,7 @@ type Agent struct {
 	selection ModelSelectionRef
 	providers map[string]llm.LLMAdapter
 	preStep   PreStepFunc
+	stop      stopPolicy
 	// Only the serialized driver accesses the request history.
 	history       requestHistory
 	schemaVersion uint64
@@ -138,7 +139,7 @@ func NewAgent(id brand.SessionID, log *session.SessionLog, sys *sysprompt.Assemb
 		pipeline:  pipeline,
 		adapter:   adapter,
 		options:   opts.clone(),
-		history:   requestHistory{maxResultRunes: opts.MaxToolResultRunes},
+		history:   requestHistory{maxResultRunes: opts.MaxToolResultRunes, maxHistoryRunes: opts.MaxToolHistoryRunes},
 		providers: make(map[string]llm.LLMAdapter),
 		status:    StatusIdle,
 		idleCh:    make(chan struct{}),
@@ -220,9 +221,12 @@ func (a *Agent) compact(ctx context.Context, overflow bool) bool {
 	events := a.log.EventsAfter(a.history.series)
 	var res compaction.Result
 	var err error
-	if overflow {
-		// Measure the saving against the actual model-facing previews.
+	if overflow || a.history.maxHistoryRunes > 0 {
+		// Measure savings against the actual model-facing previews. A
+		// summarizer should not reintroduce content dropped by the budget.
 		a.history.limitResults(events)
+	}
+	if overflow {
 		res, err = compactor.CompactOverflow(ctx, events)
 	} else {
 		res, err = compactor.Compact(ctx, events)
@@ -388,8 +392,9 @@ func (a *Agent) loop() {
 		}
 		a.activeCancel = cancel
 		input := a.claimLocked(session.InboxNextTurn, turn)
+		stop := a.stop
 		a.mu.Unlock()
-		reason, err := a.runTurn(ctx, turn, input)
+		reason, err := a.runTurn(ctx, turn, input, stop)
 		a.mu.Lock()
 		if ctx.Err() != nil {
 			err = ctx.Err()
@@ -414,7 +419,7 @@ func (a *Agent) claimLocked(target session.InboxTarget, turn uint64) []UserMessa
 	return a.inbox.Claim(a.log, target, turn)
 }
 
-func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (reason session.TurnEndReason, err error) {
+func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage, stop stopPolicy) (reason session.TurnEndReason, err error) {
 	// User-supplied hooks, adapters and resolvers execute on the driver.
 	// Close any open step when one panics so later turns can still run.
 	defer func() {
@@ -425,6 +430,8 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (
 			err = fmt.Errorf("agent: step panicked: %v", recovered)
 		}
 	}()
+	var feedback string
+	var continuations int
 	for step := uint64(1); ; step++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -437,6 +444,12 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (
 			}
 			input = a.claimLocked(session.InboxNextStep, turn)
 			a.mu.Unlock()
+			// Keep feedback local to this turn. Cancellation, refusal or a
+			// step limit must never queue it for an unrelated follow-up.
+			if feedback != "" {
+				input = append([]UserMessage{{Source: "before_stop", Content: feedback}}, input...)
+				feedback = ""
+			}
 		}
 		route, adapter, hook := a.captureStep()
 		stepCtx := ctx
@@ -480,7 +493,7 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (
 		if _, err := a.log.Append(session.StepStartData{Turn: turn, Step: step}); err != nil {
 			return "", err
 		}
-		more, err := a.runStep(stepCtx, route, adapter)
+		outcome, err := a.runStep(stepCtx, route, adapter)
 		_, endErr := a.log.Append(session.StepEndData{Turn: turn, Step: step})
 		if err != nil {
 			return "", err
@@ -489,8 +502,20 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage) (
 			return "", endErr
 		}
 		_, steering := a.inbox.counts()
-		if !more && steering == 0 {
-			return session.ReasonFinished, nil
+		if !outcome.calledTools && steering == 0 {
+			feedback, err = stop.review(stepCtx, StopAttempt{
+				Turn: turn, Step: step, Answer: outcome.answer, Continuations: continuations,
+			})
+			if err != nil {
+				return "", err
+			}
+			if feedback == "" {
+				if _, waiting := a.inbox.counts(); waiting == 0 {
+					return session.ReasonFinished, nil
+				}
+			} else {
+				continuations++
+			}
 		}
 		if limit := a.options.MaxSteps; limit > 0 && step >= uint64(limit) {
 			return "", fmt.Errorf("agent: step limit reached (%d)", limit)
@@ -524,13 +549,18 @@ func (a *Agent) captureStep() (ModelSelection, llm.LLMAdapter, PreStepFunc) {
 	return route, adapter, hook
 }
 
+type stepOutcome struct {
+	calledTools bool
+	answer      string
+}
+
 // runStep uses one captured provider and request for the full retry series.
-func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.LLMAdapter) (bool, error) {
+func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.LLMAdapter) (stepOutcome, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return stepOutcome{}, err
 	}
 	if adapter == nil {
-		return false, fmt.Errorf("agent: LLM adapter missing for provider %q", route.Provider)
+		return stepOutcome{}, fmt.Errorf("agent: LLM adapter missing for provider %q", route.Provider)
 	}
 	_, _ = a.log.Append(session.AgentRequestData{Provider: route.Provider, Model: route.Model})
 	system := ""
@@ -541,7 +571,7 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	share := ok && ro.ReadOnlyRequests()
 	schemas, err := a.stepSchemas(ctx, share)
 	if err != nil {
-		return false, err
+		return stepOutcome{}, err
 	}
 	req := llm.ChatRequest{
 		Model: route.Model, System: system, Messages: a.history.read(a.log, share), Tools: schemas,
@@ -591,16 +621,16 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	}
 	if text.Len() > 0 || reasoning.Len() > 0 || len(ids) > 0 {
 		if _, appendErr := a.log.Append(session.AssistantMessageData{Content: text.String(), Reasoning: reasoning.String(), ToolCallIDs: ids}); appendErr != nil {
-			return false, appendErr
+			return stepOutcome{}, appendErr
 		}
 	}
 	if err != nil {
-		return false, fmt.Errorf("llm step failed: %w", err)
+		return stepOutcome{}, fmt.Errorf("llm step failed: %w", err)
 	}
 	if len(batch) == 0 {
-		return false, nil
+		return stepOutcome{answer: text.String()}, nil
 	}
-	return true, a.executeBatch(ctx, batch)
+	return stepOutcome{calledTools: true}, a.executeBatch(ctx, batch)
 }
 
 // Cache only the complete registry. Never mutate a previously shared slice.

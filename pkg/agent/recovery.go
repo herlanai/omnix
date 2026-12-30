@@ -7,13 +7,37 @@ import (
 	"github.com/herlanai/omnix/pkg/session"
 )
 
+// isolatedAttempts refreshes only mutable adapters' retries. Do not pull new
+// events into the admitted step or let edits leak across attempts.
+type isolatedAttempts struct {
+	llm.LLMAdapter
+	agent *Agent
+	used  bool
+}
+
+func (a *isolatedAttempts) Chat(ctx context.Context, req llm.ChatRequest, emit func(llm.StreamChunk)) (llm.Usage, error) {
+	if a.used {
+		schemas, err := a.agent.stepSchemas(ctx, false)
+		if err != nil {
+			return llm.Usage{}, err
+		}
+		req.Tools = schemas
+		req.Messages = a.agent.history.snapshot(false)
+	}
+	a.used = true
+	return a.LLMAdapter.Chat(ctx, req, emit)
+}
+
 // chat keeps recovery inside one admitted step. Never replay the pre-step
 // hook, a tool, or a stream that already delivered any output to the caller.
 func (a *Agent) chat(ctx context.Context, adapter llm.LLMAdapter, req llm.ChatRequest, emit func(llm.StreamChunk)) (llm.Usage, error) {
 	first := adapter
 	attempt := 1
 	if cfg := a.options.Retry; cfg != nil {
-		first = llm.NewRetryMiddleware(adapter, *cfg, func(d session.LLMRetryData) {
+		if ro, ok := adapter.(llm.ReadOnlyAdapter); !ok || !ro.ReadOnlyRequests() {
+			first = &isolatedAttempts{LLMAdapter: adapter, agent: a}
+		}
+		first = llm.NewRetryMiddleware(first, *cfg, func(d session.LLMRetryData) {
 			attempt++
 			_, _ = a.log.Append(d)
 		})

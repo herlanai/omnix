@@ -28,7 +28,7 @@ func scanFixture(t *testing.T, files map[string]string) (*Workspace, *tools.Pipe
 		}
 	}
 	w := openFileWorkspace(t, dir)
-	p := tools.NewPipeline().WithTool(w.ListFilesTool()).WithTool(w.SearchFilesTool())
+	p := w.ReadOnlyPipeline().WithTool(w.SymbolsTool())
 	for _, tool := range p.Tools() {
 		if !tool.ParallelSafe {
 			t.Errorf("%s is not parallel safe", tool.Name)
@@ -119,10 +119,75 @@ func TestScanRejectsInvalidInputs(t *testing.T) {
 		{}, {"query": ""}, {"query": "a\nb"}, {"query": "a", "glob": "["}, {"query": "a", "path": ".."},
 		{"query": "a", "path": "/tmp"}, {"query": "a", "path": ".git"}, {"query": "a", "path": "file"},
 		{"query": "a", "limit": 0}, {"query": "a", "limit": 201}, {"query": "a", "unknown": true},
+		{"query": "a", "offset": 0}, {"query": "a", "offset": 1.5}, {"query": "a", "offset": maxScanBytes + 1},
+		{"query": "a", "regex": "true"}, {"query": "[", "regex": true}, {"query": "a", "ignore_case": 1},
 	} {
 		if r := p.Run(t.Context(), &tools.ToolCallRequest{Tool: "search_files", Input: input}, nil); !r.IsError {
 			t.Errorf("accepted %v", input)
 		}
+	}
+}
+
+func TestSearchQueryModes(t *testing.T) {
+	_, p := scanFixture(t, map[string]string{"a": "É.X\r\nÉax\r\n\naaa\n"})
+	for _, tc := range []struct {
+		input map[string]any
+		want  string
+	}{
+		{map[string]any{"query": "é.x"}, "No matches."},
+		{map[string]any{"query": "é.x", "ignore_case": true}, "a:1: É.X"},
+		{map[string]any{"query": "^É.x$", "regex": true}, "a:2: Éax"},
+		{map[string]any{"query": "^é.x$", "regex": true, "ignore_case": true}, "a:1: É.X\na:2: Éax"},
+		{map[string]any{"query": "^$", "regex": true}, "a:3: "},
+		{map[string]any{"query": "a+", "regex": true, "offset": 2}, "a:4: aaa"},
+	} {
+		if got := runScan(t, p, "search_files", tc.input); got != tc.want {
+			t.Errorf("search %v = %q, want %q", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestPaginatedScans(t *testing.T) {
+	_, p := scanFixture(t, map[string]string{
+		"a": "skip\nx1\nx2\n", "b/c": "skip\nx3\n", "d": "x4\n", "z": "skip\n",
+	})
+	const next = "\n[truncated, continue with offset=3]"
+	for _, tc := range []struct {
+		name, first, second string
+	}{
+		{"list_files", "a\nb/c" + next, "d\nz"},
+		{"search_files", "a:2: x1\na:3: x2" + next, "b/c:2: x3\nd:1: x4"},
+	} {
+		input := map[string]any{"limit": 2}
+		if tc.name == "search_files" {
+			input["query"] = "x"
+		}
+		for i, want := range []string{tc.first, tc.second, "No matches."} {
+			input["offset"] = i*2 + 1
+			if got := runScan(t, p, tc.name, input); got != want {
+				t.Errorf("%s page %d: got %q, want %q", tc.name, i+1, got, want)
+			}
+		}
+	}
+}
+
+func TestSearchPageLimitedByOutputBytes(t *testing.T) {
+	_, p := scanFixture(t, map[string]string{
+		"huge": strings.Repeat("界", 10000) + "\n" + strings.Repeat(strings.Repeat("界", 400)+"\n", 20),
+	})
+	input := map[string]any{"query": "^.+$", "regex": true}
+	page := runScan(t, p, "search_files", input)
+	if !utf8.ValidString(page) || len(page) > maxScanOutput || !strings.HasPrefix(page, "huge:1: 界") {
+		t.Fatalf("invalid page: %.120q", page)
+	}
+	rows := strings.Split(page, "\n")
+	next := len(rows)
+	if next < 2 || rows[next-1] != fmt.Sprintf("[truncated, continue with offset=%d]", next) {
+		t.Fatalf("missing next offset: %s", rows[next-1])
+	}
+	input["offset"] = next
+	if got := runScan(t, p, "search_files", input); !strings.HasPrefix(got, fmt.Sprintf("huge:%d: 界", next)) {
+		t.Fatalf("invalid continuation: %.120q", got)
 	}
 }
 

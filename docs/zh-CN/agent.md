@@ -124,6 +124,18 @@ func main() {
 - 将 `llm.DefaultRetryConfig()` 的地址传给 `AgentOptions.Retry`，仅在尚未输出任何分片时重试过载或限流错误。默认关闭。查看 `llm/retry`、`llm/error`、`llm/done` 获取重试、失败类型和用量。工具不会自动重试。
 - 通过 `SetCompactor(compaction.New(cfg, nil))` 启用离线摘要。也可显式传入 `&compaction.LLMEngine{Adapter: adapter, Model: model}`，这会把旧对话与工具输入输出发给指定模型并可能产生额外费用。摘要请求独立于主循环的用量统计，失败时保留原上下文。阈值为估算值，最新用户指令和配对的工具交互会受到保护。
 
+### 限制工具历史
+
+`AgentOptions.MaxToolHistoryRunes` 在单条结果裁剪之后，按 Unicode 码点限制一次请求中所有工具结果的正文总量。默认零表示不限。优先保留最近结果。旧内容可能缩成省略号，预算极小时最早的正文可能为空。调用 ID、错误标志和原始事件仍保留。此限制也适用于重试和送入摘要器的历史，不包含提示词、调用参数、对话文本等其他内容。[离线测量](../../pkg/agent/history_budget_test.go)可复现结果。
+
+### 在结束前检查任务
+
+通过 [SetBeforeStop](../../pkg/agent/stop.go) 安装宿主验收函数。每轮开始时固定函数和继续次数上限。当模型未请求工具且没有待处理的步骤消息时，钩子收到 `StopAttempt` 的轮次、步骤、候选答复与已要求继续的次数。
+
+- 返回 `("", nil)` 接受，返回非空白反馈和 nil 则在同一轮的下一步继续，仍受 `MaxSteps`、原时限、按步工具范围和准入钩子约束。反馈以 `before_stop` 来源的用户角色消息保存。只在此处发送可信指令，将不可信诊断保留在工具结果中。
+- 返回错误或超出允许的继续次数会中断。上限为零时首次拒绝就中断。传入 nil 可移除钩子。
+- 候选答复仍保存在日志里，不能将最后一个流式文本片段当作验收证据。参见[编程任务](coding.md)的 `TaskResult`。
+
 ## 每步可用的工具
 
 在 `SetPreStep` 中设置 `PreStepDecision.AllowedTools`。例如首步设置为 `[]string{"list_files", "search_files", "read_file"}`，让 [编程 Agent](coding.md) 先调查再修改。只填已注册的名称，拼写错误会在请求发出前中断该轮。空切片 `[]string{}` 禁用所有工具，nil 继承当前权限。每步重新决定，`agent/pre-step` 记录该步的配置。

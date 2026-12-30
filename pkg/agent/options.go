@@ -33,6 +33,12 @@ type AgentOptions struct {
 	// MaxToolResultRunes caps each model-facing result. The full log is preserved.
 	MaxToolResultRunes int `json:"maxToolResultRunes,omitempty"`
 
+	// MaxToolHistoryRunes caps the combined tool result text in each model
+	// request after MaxToolResultRunes. Newer results take priority. The cap
+	// includes omission markers and excludes arguments and messages of other
+	// kinds. Zero leaves the combined history unlimited.
+	MaxToolHistoryRunes int `json:"maxToolHistoryRunes,omitempty"`
+
 	// MaxParallelToolCalls limits concurrent ParallelSafe tools. Zero or one is serial.
 	MaxParallelToolCalls int `json:"maxParallelToolCalls,omitempty"`
 

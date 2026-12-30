@@ -124,6 +124,18 @@ The [offline example](../../examples/harness/main.go) combines two providers in 
 - Pass a pointer to an `llm.DefaultRetryConfig()` value via `AgentOptions.Retry` to retry overload or rate limits before any stream output. Retries are disabled by default. Inspect `llm/retry`, `llm/error` and `llm/done` for attempts, failure kinds and usage. Tools are never automatically retried.
 - Enable offline summaries with `SetCompactor(compaction.New(cfg, nil))`. Passing `&compaction.LLMEngine{Adapter: adapter, Model: model}` explicitly sends prior conversation and tool inputs and outputs to that model and may incur charges. Summary usage is separate from main request telemetry. Failures keep the original context. The estimated threshold protects the latest user instruction and paired tool calls.
 
+### Bound tool history
+
+After per-result limits, `AgentOptions.MaxToolHistoryRunes` caps the combined tool result text per request in Unicode code points. Zero leaves it unlimited. Recent results take priority. Older contents may shrink to an ellipsis or, for tiny budgets, an empty string. Call IDs, error flags and original events remain intact. The limit also applies to retries and history sent for summarization. It excludes prompts, tool arguments and other conversation text. See the [offline measurement](../../pkg/agent/history_budget_test.go).
+
+### Review a proposed finish
+
+Install a host check with [SetBeforeStop](../../pkg/agent/stop.go). Each turn captures the callback and continuation limit at its start. When the model requests no tools and no steering input awaits processing, the hook receives a `StopAttempt` with the turn, step, proposed answer and number of prior continuations.
+
+- Return `("", nil)` to accept. Nonblank feedback and a nil error request another step in the same turn. The original deadline, `MaxSteps`, step permissions and pre-step hook still apply. Feedback is recorded as a user-role message with source `before_stop`. Send only trusted instructions here. Keep untrusted diagnostics in tool results.
+- An error or a veto beyond the continuation limit interrupts the turn. A zero limit interrupts on the first veto. Set the hook to nil to remove it.
+- Rejected answers remain in the log. Check the accepted result before showing a final answer, as in the [coding task runner](coding.md).
+
 ## Choose tools per step
 
 Set `PreStepDecision.AllowedTools` in `SetPreStep`. For example, use `[]string{"list_files", "search_files", "read_file"}` for the first step of a [coding agent](coding.md) to inspect a workspace before editing. Use registered names only. Unknown entries interrupt the turn before a request is sent. An empty slice `[]string{}` disables all tools. Nil inherits normal access. Decide afresh for each step. The `agent/pre-step` event records the selection.

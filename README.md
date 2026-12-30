@@ -88,7 +88,9 @@ A timeout on `WhenIdle` stops waiting. Execution cancellation is controlled by t
 go run ./examples/coding
 ```
 
-The offline demo searches a temporary Go project, fixes a function, adds a regression test and runs `go test`. Supply `-root` and a task to use DeepSeek. Live mode is read-only unless you pass `-write`. Review [workspace access and project guidance](docs/en/coding.md) first.
+The [coding task runner](pkg/coding/task.go) locates Go declarations, validates multi-file patches and checks the final edits with host-approved commands. The offline demo reproduces a failing regression test, fixes two files and reruns the test before accepting an answer.
+
+Supply `-root` and a task to use DeepSeek. Live mode defaults to read-only. Use `-write` to enable edits and `-go-test` separately to authorize and require project tests. Tests can run model-generated code. Review [workspace and execution permissions](docs/en/coding.md) first. See the [100-project survey and measurements in Chinese](docs/agent-harness-100.md) for design references.
 
 ### Coordinate agents with project skills
 
@@ -137,7 +139,7 @@ A turn can contain several model/tool steps. Events preserve what happened, proj
 | Area | Packages | Purpose |
 | --- | --- | --- |
 | Runtime | [`agent`](pkg/agent), [`session`](pkg/session), [`eventbus`](pkg/eventbus) | Execution lifecycle, event history, projections, notifications |
-| Coding | [`coding`](pkg/coding) | Workspace tools, file version checks and layered project guidance |
+| Coding | [`coding`](pkg/coding) | Coding tasks, declaration lookup, batch edits, version checks and test feedback |
 | Model access | [`llm`](pkg/llm), [`provider_deepseek`](pkg/llm/provider_deepseek) | Adapter contract, streaming, usage, failure classification |
 | Tools | [`tools`](pkg/tools), [`approval`](pkg/approval), [`sandbox`](pkg/sandbox) | Schemas, middleware, access decisions, execution confinement |
 | Planning | [`goal`](pkg/goal), [`todo`](pkg/todo), [`plan`](pkg/plan), [`skills`](pkg/skills) | Goal state, task lists, plan mode, skill discovery |
@@ -153,7 +155,7 @@ Run each command from the repository root.
 | Command | Demonstrates |
 | --- | --- |
 | `go run ./examples/tutorial` | Events, projections, and goal-tool validation |
-| `go run ./examples/coding` | [Coding example](examples/coding) with local search, reads, edits and file creation |
+| `go run ./examples/coding` | [Coding example](examples/coding) with a failing test, a two-file repair and a passing rerun |
 | `go run ./examples/harness` | [Offline example](examples/harness/main.go) with a rate-limit retry, parallel lookups and a model switch |
 | `go run ./examples/agent_loop` | Model requests, tool execution, and turn completion with a scripted adapter |
 | `go run ./examples/usage` | SDK components and JSONL persistence |

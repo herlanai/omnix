@@ -175,7 +175,11 @@ func (c *Compactor) compact(ctx context.Context, events []session.SessionEvent, 
 		}
 		switch ev.Type {
 		case session.EventUserMessage:
-			foundUser = true
+			// Completion feedback continues the current assignment. It must
+			// not displace the actual user instruction from the protected tail.
+			if msg, ok := ev.Data.(session.UserMessageData); !ok || msg.Source != "before_stop" {
+				foundUser = true
+			}
 			remaining--
 		case session.EventAssistantMessage:
 			remaining--

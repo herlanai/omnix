@@ -26,7 +26,7 @@ The example uses a local adapter and needs no API key. The [agent guide](agent.m
 | --- | --- |
 | [Runtime architecture](architecture.md) | Turn/step execution, events, projections, and component ownership. |
 | [Running an agent](agent.md) | Construction, submissions, result handling, cancellation, and shutdown. |
-| [Workspace coding agent](coding.md) | Search, read, guarded file edits and project guidance. |
+| [Workspace coding agent](coding.md) | Declaration lookup, multi-file edits and verification. See the [100-project survey in Chinese](../agent-harness-100.md). |
 | [Project skills and multi-stage orders](skill-orders.md) | On-demand instructions, planning, parallel workers, verification and retries. |
 | [Tools and execution policy](tools.md) | Schemas, registries, pipelines, context, approval, and sandbox boundaries. |
 | [Persisting sessions](persistence.md) | JSONL checkpoints and recovery, SQLite writes/search, and loading projections. |

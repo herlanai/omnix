@@ -28,6 +28,10 @@ type Workspace struct {
 	root     *os.Root
 	mu       sync.RWMutex
 	observed *fs.ObservationPolicy
+	// revision advances on every successful publication, including a
+	// partially published batch. It does not track external writers.
+	revision uint64
+	written  map[string]struct{}
 }
 
 // Open anchors all tool operations to an existing directory. Choose a directory
@@ -208,6 +212,10 @@ func (w *Workspace) publish(ctx context.Context, name, content string, mode os.F
 	}
 	if err != nil {
 		return diskError(err)
+	}
+	w.revision++
+	if w.written != nil {
+		w.written[name] = struct{}{}
 	}
 	return nil
 }

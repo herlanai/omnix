@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -122,64 +124,136 @@ func (w *Workspace) editFile(ctx context.Context, input map[string]any) (any, er
 		return nil, err
 	}
 	name, _ := input["path"].(string)
-	old, _ := input["old_string"].(string)
-	replacement, ok := input["new_string"].(string)
-	if old == "" || !ok {
-		return nil, fmt.Errorf("edit_file requires nonempty old_string and a new_string")
-	}
-	if err := validText(old); err != nil {
-		return nil, err
-	}
-	if err := validText(replacement); err != nil {
-		return nil, err
-	}
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	guard := w.observed.DecideEdit("", fs.FsTargetKey(name))
-	if guard.Deny {
-		return nil, fileError(guard.DenyCode, "use read_file on %q before editing", name)
-	}
-	content, mode, err := w.readText(ctx, name)
+	edit, err := parseEdit(input)
 	if err != nil {
 		return nil, err
 	}
-	if version(content) != *guard.EditVersion {
-		return nil, stale(name)
-	}
-	// Match the view shown by read_file. Preserve untouched bytes even when
-	// LF and CRLF coexist, and use the edited line's ending for inserted text.
-	view := strings.ReplaceAll(content, "\r\n", "\n")
-	old = strings.ReplaceAll(old, "\r\n", "\n")
-	replacement = strings.ReplaceAll(replacement, "\r\n", "\n")
-	i := strings.Index(view, old)
-	if i < 0 {
-		return nil, fileError(fs.FSErrEditNotFound, "old_string not found in %q", name)
-	}
-	if strings.Contains(view[i+1:], old) {
-		return nil, fileError(fs.FSErrAmbiguousEdit, "multiple matches in %q. Include more surrounding text", name)
-	}
-	if old == replacement {
-		return nil, fmt.Errorf("edit would leave %q unchanged", name)
-	}
-	start, end := i, i+len(old)
-	if len(content) != len(view) {
-		start, end = rawOffset(content, start), rawOffset(content, end)
-		lineEnd := strings.IndexByte(content[start:], '\n')
-		if lineEnd < 0 {
-			lineEnd = strings.LastIndexByte(content, '\n')
-		} else {
-			lineEnd += start
-		}
-		if lineEnd > 0 && content[lineEnd-1] == '\r' {
-			replacement = strings.ReplaceAll(replacement, "\n", "\r\n")
-		}
-	}
-	after := content[:start] + replacement + content[end:]
-	if err := w.publish(ctx, name, after, mode, guard.EditVersion); err != nil {
+	change := fileChange{name: name, edits: []textEdit{edit}}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if err := w.prepareEdit(ctx, &change); err != nil {
 		return nil, err
 	}
-	w.observe(name, after)
-	return fmt.Sprintf("Edited %q at line %d.", name, 1+strings.Count(view[:i], "\n")), nil
+	if err := w.publishChange(ctx, &change); err != nil {
+		return nil, err
+	}
+	return fmt.Sprintf("Edited %q at line %d.", name, change.edits[0].line), nil
+}
+
+type textEdit struct {
+	old, replacement string
+	start, end, line int
+}
+
+type fileChange struct {
+	name, after string
+	edits       []textEdit // Empty for a new file.
+	mode        os.FileMode
+	expected    *fs.FsVersion
+}
+
+func parseEdit(input map[string]any) (textEdit, error) {
+	old, _ := input["old_string"].(string)
+	replacement, ok := input["new_string"].(string)
+	if old == "" || !ok {
+		return textEdit{}, fmt.Errorf("edit requires nonempty old_string and a new_string")
+	}
+	if err := validText(old); err != nil {
+		return textEdit{}, err
+	}
+	if err := validText(replacement); err != nil {
+		return textEdit{}, err
+	}
+	return textEdit{
+		old:         strings.ReplaceAll(old, "\r\n", "\n"),
+		replacement: strings.ReplaceAll(replacement, "\r\n", "\n"),
+	}, nil
+}
+
+// prepareEdit resolves every match against the same observed snapshot. Callers
+// hold w.mu across preparation and publication, including for a multi-file patch.
+func (w *Workspace) prepareEdit(ctx context.Context, change *fileChange) error {
+	name := change.name
+	guard := w.observed.DecideEdit("", fs.FsTargetKey(name))
+	if guard.Deny {
+		return fileError(guard.DenyCode, "use read_file on %q before editing", name)
+	}
+	content, mode, err := w.readText(ctx, name)
+	if err != nil {
+		return err
+	}
+	if version(content) != *guard.EditVersion {
+		return stale(name)
+	}
+	view := strings.ReplaceAll(content, "\r\n", "\n")
+	for i := range change.edits {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		e := &change.edits[i]
+		e.start = strings.Index(view, e.old)
+		if e.start < 0 {
+			return fileError(fs.FSErrEditNotFound, "old_string not found in %q (edit %d)", name, i+1)
+		}
+		if strings.Contains(view[e.start+1:], e.old) {
+			return fileError(fs.FSErrAmbiguousEdit, "multiple matches in %q (edit %d). Include more surrounding text", name, i+1)
+		}
+		if e.old == e.replacement {
+			return fmt.Errorf("edit would leave %q unchanged", name)
+		}
+		e.end = e.start + len(e.old)
+		e.line = 1 + strings.Count(view[:e.start], "\n")
+	}
+	slices.SortFunc(change.edits, func(a, b textEdit) int { return a.start - b.start })
+	var result strings.Builder
+	raw, normalized := 0, 0
+	for _, e := range change.edits {
+		if e.start < normalized {
+			return fileError(fs.FSErrAmbiguousEdit, "overlapping edits in %q at line %d", name, e.line)
+		}
+		// Map only the next span, preserving mixed line endings in untouched text.
+		start, end := e.start, e.end
+		if len(content) != len(view) {
+			start = raw + rawOffset(content[raw:], e.start-normalized)
+			end = start + rawOffset(content[start:], len(e.old))
+			e.replacement = matchLineEnding(content, start, e.replacement)
+		}
+		result.WriteString(content[raw:start])
+		result.WriteString(e.replacement)
+		if result.Len() > maxFileBytes {
+			return fileError(fs.FSErrTooLarge, "%q exceeds %d bytes", name, maxFileBytes)
+		}
+		raw, normalized = end, e.end
+	}
+	result.WriteString(content[raw:])
+	change.after, change.mode, change.expected = result.String(), mode, guard.EditVersion
+	if change.after == content {
+		return fmt.Errorf("edits would leave %q unchanged", name)
+	}
+	return validText(change.after)
+}
+
+func matchLineEnding(content string, start int, replacement string) string {
+	lineEnd := strings.IndexByte(content[start:], '\n')
+	if lineEnd < 0 {
+		lineEnd = strings.LastIndexByte(content, '\n')
+	} else {
+		lineEnd += start
+	}
+	if lineEnd > 0 && content[lineEnd-1] == '\r' {
+		return strings.ReplaceAll(replacement, "\n", "\r\n")
+	}
+	return replacement
+}
+
+func (w *Workspace) publishChange(ctx context.Context, change *fileChange) error {
+	if err := w.publish(ctx, change.name, change.after, change.mode, change.expected); err != nil {
+		return err
+	}
+	if change.expected != nil {
+		w.observe(change.name, change.after)
+	}
+	return nil
 }
 
 // rawOffset maps a byte offset in the LF-normalized view to the source.

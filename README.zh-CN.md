@@ -88,7 +88,9 @@ user: Hello, omnix!
 go run ./examples/coding
 ```
 
-离线示例在临时 Go 项目中搜索代码、修复一个函数、新建回归测试，并实际运行 `go test`。传入 `-root` 和任务可接入 DeepSeek，默认只读。写入需要显式设置 `-write`。请先阅读[工作区范围与项目指引](docs/zh-CN/coding.md)。
+[编程任务入口](pkg/coding/task.go)支持定位 Go 声明、批量预检和修改文件、运行宿主指定的检查。离线示例先运行一个会失败的回归测试，修复两个文件后重新测试，通过后才能结束。
+
+传入 `-root` 和任务可接入 DeepSeek，默认只读。`-write` 允许写入，`-go-test` 单独授权并要求运行项目测试。测试可执行模型生成的代码，请先阅读[执行权限与工作区范围](docs/zh-CN/coding.md)。设计依据与可复现实验见 [100 个开源项目调研](docs/agent-harness-100.md)。
 
 ### 用项目技能协调多个 Agent
 
@@ -137,7 +139,7 @@ Agent turn / step loop <----> LLM adapter
 | 领域 | 包 | 职责 |
 | --- | --- | --- |
 | 运行时 | [`agent`](pkg/agent)、[`session`](pkg/session)、[`eventbus`](pkg/eventbus) | 执行生命周期、事件历史、投影、通知 |
-| 编程 | [`coding`](pkg/coding) | 工作区工具、文件版本校验、分层项目指引 |
+| 编程 | [`coding`](pkg/coding) | 编程任务、符号定位、批量补丁、版本校验与测试反馈 |
 | 模型访问 | [`llm`](pkg/llm)、[`provider_deepseek`](pkg/llm/provider_deepseek) | 适配器接口、流式响应、用量、错误分类 |
 | 工具 | [`tools`](pkg/tools)、[`approval`](pkg/approval)、[`sandbox`](pkg/sandbox) | 参数 Schema、中间件、访问决策、执行约束 |
 | 规划 | [`goal`](pkg/goal)、[`todo`](pkg/todo)、[`plan`](pkg/plan)、[`skills`](pkg/skills) | 目标状态、待办、计划模式、技能发现 |
@@ -153,7 +155,7 @@ Agent turn / step loop <----> LLM adapter
 | 命令 | 内容 |
 | --- | --- |
 | `go run ./examples/tutorial` | 事件、投影与目标工具校验 |
-| `go run ./examples/coding` | [编程示例](examples/coding)使用临时目录验证搜索、读取、编辑与新建文件 |
+| `go run ./examples/coding` | [编程示例](examples/coding)在临时目录复现失败、修复两个文件并重新测试 |
 | `go run ./examples/harness` | [离线示例](examples/harness/main.go)演示限流重试、并发查询、切换模型与汇总结果 |
 | `go run ./examples/agent_loop` | 使用脚本化适配器完成模型请求、工具执行和轮次结束 |
 | `go run ./examples/usage` | SDK 组件与 JSONL 持久化 |

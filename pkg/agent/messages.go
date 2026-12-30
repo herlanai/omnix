@@ -81,11 +81,13 @@ func resultMessage(id, output string, failed bool) llm.Message {
 // requestHistory is owned by the serialized driver. A replacement can
 // invalidate any prefix. A late result may complete an older declaration.
 type requestHistory struct {
-	seq            uint64
-	series         uint64
-	maxResultRunes int
-	messages       []llm.Message
-	tokens         int
+	seq             uint64
+	series          uint64
+	maxResultRunes  int
+	maxHistoryRunes int
+	messages        []llm.Message
+	window          resultWindow
+	tokens          int
 }
 
 func currentSeries(events []session.SessionEvent) ([]session.SessionEvent, uint64) {
@@ -102,13 +104,32 @@ func preview(text string, limit int) string {
 	if len(text) <= limit || utf8.RuneCountInString(text) <= limit {
 		return text
 	}
-	marker := utf8.RuneCountInString(compaction.PruneMarker)
-	if limit <= marker {
-		return string([]rune(text)[:limit-1]) + "…"
+	return shortened(text, limit)
+}
+
+// shortened is for text known to exceed the limit. Decode only the retained
+// edges; a large result may be reduced to a single marker in later requests.
+func shortened(text string, limit int) string {
+	if limit <= 0 {
+		return ""
 	}
-	budget := limit - marker
-	out, _ := compaction.PruneText(text, limit, (budget+1)/2, budget/2)
-	return out
+	marker := compaction.PruneMarker
+	head, tail := limit-1, 0
+	if n := utf8.RuneCountInString(marker); limit <= n {
+		marker = "…"
+	} else {
+		head, tail = (limit-n+1)/2, (limit-n)/2
+	}
+	start, end := 0, len(text)
+	for range head {
+		_, size := utf8.DecodeRuneInString(text[start:])
+		start += size
+	}
+	for range tail {
+		_, size := utf8.DecodeLastRuneInString(text[:end])
+		end -= size
+	}
+	return text[:start] + marker + text[end:]
 }
 
 func (h *requestHistory) update(log *session.SessionLog) {
@@ -121,6 +142,7 @@ func (h *requestHistory) update(log *session.SessionLog) {
 	if series != 0 {
 		h.series = series
 		h.messages = nil
+		h.window = resultWindow{}
 		h.tokens = 0
 	}
 	var declared map[string]bool
@@ -153,19 +175,24 @@ func (h *requestHistory) update(log *session.SessionLog) {
 			last = delta[len(delta)-1].Seq
 		}
 		h.messages = nil
+		h.window = resultWindow{}
 		h.tokens = 0
 	}
 	h.seq = last
 	if rebuild {
 		delta = session.ConversationEvents(delta)
 	}
-	h.limitResults(delta)
+	h.limitIndividualResults(delta)
 	h.tokens += compaction.EstimateTokens(delta)
+	start := len(h.messages)
 	h.messages = appendMessages(h.messages, delta)
+	if h.maxHistoryRunes > 0 {
+		h.tokens -= h.window.append(h.messages, start, h.maxHistoryRunes)
+	}
 }
 
-// limitResults edits only private event snapshots returned by EventsAfter.
-func (h *requestHistory) limitResults(events []session.SessionEvent) {
+// limitIndividualResults edits only private snapshots returned by EventsAfter.
+func (h *requestHistory) limitIndividualResults(events []session.SessionEvent) {
 	if limit := h.maxResultRunes; limit > 0 {
 		for i, ev := range events {
 			switch d := ev.Data.(type) {
@@ -182,11 +209,19 @@ func (h *requestHistory) limitResults(events []session.SessionEvent) {
 
 func (h *requestHistory) read(log *session.SessionLog, share bool) []llm.Message {
 	h.update(log)
+	return h.snapshot(share)
+}
+
+func (h *requestHistory) snapshot(share bool) []llm.Message {
+	messages := h.messages
+	if h.window.view != nil {
+		messages = h.window.view
+	}
 	if share {
-		return slices.Clip(h.messages)
+		return slices.Clip(messages)
 	}
 	// Legacy adapters may retain and mutate nested arguments.
-	out := slices.Clone(h.messages)
+	out := slices.Clone(messages)
 	for i, m := range out {
 		out[i].Content = slices.Clone(m.Content)
 		for j, b := range m.Content {

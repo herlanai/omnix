@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/herlanai/omnix/pkg/coding"
 	"github.com/herlanai/omnix/pkg/llm"
 )
 
@@ -26,6 +27,7 @@ func (p *skillProbe) Chat(_ context.Context, req llm.ChatRequest, emit func(llm.
 	if p.enabled {
 		want = append(want, "skill")
 	}
+	want = append(want, "symbols")
 	var names []string
 	for _, tool := range req.Tools {
 		names = append(names, tool.Name)
@@ -68,13 +70,13 @@ func TestExecuteProjectSkills(t *testing.T) {
 	for _, probe := range []*skillProbe{
 		{name: "review", enabled: true}, {name: "review"}, {name: "manual", enabled: true},
 	} {
-		if err := execute(t.Context(), dir, "", false, probe.enabled, "Review", probe, "offline"); err != nil || probe.calls != 2 {
+		if err := execute(t.Context(), dir, "Review", probe, coding.TaskOptions{LoadSkills: probe.enabled, Model: "offline"}); err != nil || probe.calls != 2 {
 			t.Fatalf("probe %+v: %v", probe, err)
 		}
 	}
 	write("malformed", "model-invocable: [")
 	probe := &skillProbe{enabled: true}
-	if err := execute(t.Context(), dir, "", false, true, "Review", probe, "offline"); err == nil || probe.calls != 0 {
+	if err := execute(t.Context(), dir, "Review", probe, coding.TaskOptions{LoadSkills: true, Model: "offline"}); err == nil || probe.calls != 0 {
 		t.Fatalf("invalid skill should stop before model invocation: calls=%d, err=%v", probe.calls, err)
 	}
 }

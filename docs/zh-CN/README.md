@@ -26,7 +26,7 @@ go run ./examples/agent_loop
 | --- | --- |
 | [运行时架构](architecture.md) | Turn/Step 执行、事件、投影以及组件职责。 |
 | [运行 Agent](agent.md) | 构造、提交请求、读取结果、取消和关闭。 |
-| [工作区编程 Agent](coding.md) | 搜索、读取、受保护的文件修改和项目指引。 |
+| [工作区编程 Agent](coding.md) | 符号定位、批量修改与执行检查。另见 [100 个开源项目调研](../agent-harness-100.md)。 |
 | [项目技能与分阶段任务](skill-orders.md) | 按需加载技能、规划任务、并行执行、验收与重试。 |
 | [工具与执行策略](tools.md) | Schema、注册表、流水线、上下文、审批和沙箱边界。 |
 | [会话持久化](persistence.md) | JSONL 检查点与恢复、SQLite 写入和搜索、加载投影。 |
