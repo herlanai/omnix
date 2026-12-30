@@ -32,7 +32,7 @@ defer a.Dispose()
 go run ./examples/web_agent "Research Go's release policy and cite official sources"
 ```
 
-该示例调用真实 API，单轮总超时为三分钟，支持 Ctrl+C，单次工具调用超时为 60 秒。网页请求遵循[官方使用与计费说明](https://api-docs.deepseek.com/zh-cn/guides/search/)，与模型调用分别计费。
+示例还注册了本地[当前时间工具](tools.md#获取当前时间)，可用来确定相对日期，单纯查询时间时无需搜索网页。该示例调用真实模型，单轮总超时为三分钟，支持 Ctrl+C，单次网页工具调用超时为 60 秒。网页请求遵循[官方使用与计费说明](https://api-docs.deepseek.com/zh-cn/guides/search/)，与模型调用分别计费。
 
 ## 直接调用
 

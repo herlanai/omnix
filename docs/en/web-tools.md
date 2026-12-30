@@ -32,7 +32,7 @@ A complete runnable example is [examples/web_agent](../../examples/web_agent/mai
 go run ./examples/web_agent "Research Go's release policy and cite official sources"
 ```
 
-This example calls the live APIs. It gives the turn three minutes, handles Ctrl+C, and uses a 60-second budget per tool call. [Official usage and billing](https://api-docs.deepseek.com/guides/search/) applies to web requests separately from model calls.
+The example also registers the local [current time tool](tools.md#get-the-current-time) to resolve relative dates and answer clock questions without web searches. It calls a live model, gives the turn three minutes, handles Ctrl+C, and uses a 60-second budget per web tool call. [Official usage and billing](https://api-docs.deepseek.com/guides/search/) applies to web requests separately from model calls.
 
 ## Direct calls
 

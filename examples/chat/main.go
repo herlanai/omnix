@@ -12,14 +12,19 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/herlanai/omnix/pkg/agent"
 	"github.com/herlanai/omnix/pkg/brand"
 	"github.com/herlanai/omnix/pkg/credentials"
 	"github.com/herlanai/omnix/pkg/llm"
 	"github.com/herlanai/omnix/pkg/llm/provider_deepseek"
+	"github.com/herlanai/omnix/pkg/session"
+	"github.com/herlanai/omnix/pkg/sysprompt"
+	"github.com/herlanai/omnix/pkg/tools"
 )
 
 func main() {
@@ -73,7 +78,7 @@ func main() {
 	// classification. Dispatch reasoning chunks (deepseek-reasoner only), text chunks, and tool calls
 	// (when tools were supplied). ChunkDone ends the stream, after which Chat returns final usage.
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+	var reply strings.Builder
 
 	fmt.Printf("\n— 当前模型: %s，正在流式回复 —\n", model)
 	usage, err := d.Chat(ctx, req, func(c llm.StreamChunk) {
@@ -82,6 +87,7 @@ func main() {
 			// Use a gray prefix to distinguish reasoning output.
 			fmt.Printf("🧠 %s", c.Reasoning)
 		case llm.ChunkText:
+			reply.WriteString(c.Text)
 			fmt.Print(c.Text)
 		case llm.ChunkToolCall:
 			if c.ToolCall != nil {
@@ -91,6 +97,7 @@ func main() {
 			fmt.Println("\n[流结束]")
 		}
 	})
+	cancel()
 	fmt.Println() // End the response with a newline.
 
 	if err != nil {
@@ -111,47 +118,87 @@ func main() {
 	fmt.Printf("  cache hit tokens   = %d\n", usage.PromptCacheHitTokens)
 	fmt.Printf("  cache miss tokens  = %d\n", usage.PromptCacheMissTokens)
 
-	// 6. Optionally continue interactively; an empty line or exit ends the conversation. Append each
-	// assistant reply to preserve user/assistant alternation and satisfy ReAct ordering checks.
-	fmt.Println("\n— 交互式续聊（输入提问继续，输入 exit 退出）—")
-	reader := bufio.NewReader(os.Stdin)
+	// 6. Keep the introduction and actual reply when switching to the tool-enabled agent.
+	req.Messages = append(messages, llm.NewAssistantText(reply.String()))
+	fmt.Println("\n— 交互式续聊（可以问“东京现在几点？”，输入 exit 退出）—")
+	if err := continueChat(context.Background(), d, req, os.Stdin, os.Stdout); err != nil {
+		fmt.Printf("❌ %v\n", err)
+	}
+}
+
+// Stream text to the terminal while forwarding all chunks to the agent for tool dispatch.
+type streamingAdapter struct {
+	llm.LLMAdapter
+	out         io.Writer
+	temperature float64
+}
+
+func (a streamingAdapter) Chat(ctx context.Context, req llm.ChatRequest, emit func(llm.StreamChunk)) (llm.Usage, error) {
+	req.Temperature = a.temperature
+	return a.LLMAdapter.Chat(ctx, req, func(c llm.StreamChunk) {
+		if c.Kind == llm.ChunkText {
+			fmt.Fprint(a.out, c.Text)
+		}
+		emit(c)
+	})
+}
+
+func continueChat(ctx context.Context, provider llm.LLMAdapter, initial llm.ChatRequest, in io.Reader, out io.Writer) error {
+	id := brand.NewSessionID("chat")
+	log := session.NewSessionLog(id)
+	// The introductory conversation above contains only single-block text messages.
+	for _, m := range initial.Messages {
+		text := m.Content[0].Text
+		var event session.EventData = session.UserMessageData{Content: text}
+		if m.Role == llm.RoleAssistant {
+			event = session.AssistantMessageData{Content: text}
+		}
+		if _, err := log.Append(event); err != nil {
+			return err
+		}
+	}
+	sys := sysprompt.New()
+	sys.Register("chat", sysprompt.SectionOrderPersona, initial.System)
+	sys.Register("clock", sysprompt.SectionOrderPolicy,
+		"回答依赖当前时间或日期的问题时，重新调用 get_current_time。按用户指定的地区选择时区，避免把宿主机时区当作用户所在地。")
+	pipeline := tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
+	a := agent.NewAgent(id, log, sys, pipeline, streamingAdapter{provider, out, initial.Temperature}, agent.AgentOptions{
+		Model: initial.Model, MaxTokens: initial.MaxTokens, MaxSteps: 5, MaxToolCallsPerStep: 8,
+	})
+	defer a.Dispose()
+	a.SetRunContext(ctx, 30*time.Second)
+
+	reader := bufio.NewReader(in)
 	for {
-		fmt.Print("\n你> ")
-		line, _ := reader.ReadString('\n')
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		fmt.Fprint(out, "\n你> ")
+		line, err := reader.ReadString('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
 		line = strings.TrimSpace(line)
 		if line == "" || strings.EqualFold(line, "exit") {
-			break
+			return nil
 		}
-		// Append the user message while retaining conversation context.
-		messages = append(messages, llm.NewUserMessage(line))
-		req.Messages = messages
-
-		// Give each turn a separate timeout; the outer 60-second budget applies only to the initial
-		// request.
-		roundCtx, roundCancel := context.WithTimeout(context.Background(), 30*time.Second)
-
-		// Collect the assistant reply for this turn so it can be added to conversation history.
-		var sb strings.Builder
-		usage, err = d.Chat(roundCtx, req, func(c llm.StreamChunk) {
-			if c.Kind == llm.ChunkText {
-				sb.WriteString(c.Text)
-				fmt.Print(c.Text)
+		start := log.LastSeq()
+		if err := a.Run(line); err != nil {
+			return err
+		}
+		if err := a.WhenIdle(ctx); err != nil {
+			return err
+		}
+		fmt.Fprintln(out)
+		for _, event := range log.EventsAfter(start) {
+			switch d := event.Data.(type) {
+			case session.AgentErrorData:
+				return fmt.Errorf("chat: %s", d.Message)
+			case session.TurnEndData:
+				if d.Reason != session.ReasonFinished {
+					return fmt.Errorf("chat ended: %s", d.Reason)
+				}
 			}
-		})
-		fmt.Println()
-		if err != nil {
-			if f, ok := err.(*llm.LlmFailure); ok {
-				fmt.Printf("❌ [%s] %s\n", f.Kind, f.Message)
-			} else {
-				fmt.Printf("❌ %v\n", err)
-			}
-			break
 		}
-		// Append the assistant reply to preserve the multi-turn conversation.
-		if sb.Len() > 0 {
-			messages = append(messages, llm.NewAssistantText(sb.String()))
-		}
-		// Release this turn's timeout resources to avoid accumulating timers and goroutines.
-		roundCancel()
 	}
 }

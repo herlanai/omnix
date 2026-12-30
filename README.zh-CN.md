@@ -26,7 +26,7 @@ go run ./examples/agent_loop
 go run ./examples/tutorial
 ```
 
-这两个示例均不需要模型 API Key。`agent_loop` 使用脚本化适配器演示完整的工具调用闭环。`tutorial` 介绍会话与投影；其中的目标工具部分尚未创建目标，因此当前会输出 `GOAL_NOT_FOUND`。
+这两个示例均不需要模型 API Key。`agent_loop` 使用脚本化适配器调用内置的[当前时间工具](docs/zh-CN/tools.md#获取当前时间)。运行 `go run ./examples/agent_loop -timezone Asia/Shanghai` 可查看上海时间。`tutorial` 介绍会话与投影，其中的目标工具部分尚未创建目标，因此当前会输出 `GOAL_NOT_FOUND`。
 
 在已有 Go 模块中引入：
 
@@ -108,7 +108,7 @@ export DEEPSEEK_MODEL="deepseek-chat"
 go run ./examples/chat
 ```
 
-`DEEPSEEK_MODEL` 可省略，示例默认使用 `deepseek-chat`。该示例直接演示模型流式访问；工具派发和会话记录的用法请参考 Agent 循环示例。
+`DEEPSEEK_MODEL` 默认使用 `deepseek-chat`。首轮直接演示模型流式访问，交互续聊时由 Agent 调用 `get_current_time`。可以试着问“东京今天是星期几？”或“纽约距离午夜还有多久？”。
 
 ## 工作方式
 

@@ -26,7 +26,7 @@ go run ./examples/agent_loop
 go run ./examples/tutorial
 ```
 
-These two examples run without a model API key. `agent_loop` uses a scripted adapter to demonstrate a complete tool-call cycle. The tutorial covers sessions and projections; its goal-tool section currently prints `GOAL_NOT_FOUND` because no goal has been created.
+These examples run without a model API key. `agent_loop` uses a scripted adapter and the built-in [current time tool](docs/en/tools.md#get-the-current-time). Try `go run ./examples/agent_loop -timezone Asia/Shanghai` to read the clock in a specific time zone. The tutorial covers sessions and projections. Its goal-tool section currently prints `GOAL_NOT_FOUND` because no goal has been created.
 
 To add omnix to an existing Go module:
 
@@ -108,7 +108,7 @@ export DEEPSEEK_MODEL="deepseek-chat"
 go run ./examples/chat
 ```
 
-`DEEPSEEK_MODEL` is optional; the example defaults to `deepseek-chat`. This example demonstrates streaming model access directly. Use the agent-loop example to learn tool dispatch and session recording.
+`DEEPSEEK_MODEL` defaults to `deepseek-chat`. The initial response demonstrates direct streaming. Interactive follow-ups use an Agent with `get_current_time`. Try asking “What day is it in Tokyo?” or “How many hours until midnight in New York?”
 
 ## How it fits together
 

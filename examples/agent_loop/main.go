@@ -1,13 +1,13 @@
-// This example demonstrates the in-process omnix Agent turn/step loop. NewAgent assembles the
-// session log, system prompt, tool pipeline, and LLM adapter. Run(input) starts a turn; each step
-// builds a prompt, streams LLM chunks, and executes any tool calls before continuing or ending the
-// turn. Run: go run ./examples/agent_loop. The scripted adapter makes no network requests; replace
-// it with provider_deepseek.NewDeepSeek(store) for a real model (see examples/usage).
+// Run go run ./examples/agent_loop -timezone Asia/Shanghai for a complete
+// tool-call loop. The scripted model needs no API key and reads real results.
 package main
 
 import (
 	"context"
+	"encoding/json"
+	"flag"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/herlanai/omnix/pkg/agent"
@@ -18,90 +18,97 @@ import (
 	"github.com/herlanai/omnix/pkg/tools"
 )
 
-// scriptedLLM emits scripted responses in call order, including tool calls followed by text. It
-// makes no network requests, keeping the turn/step demonstration reproducible.
-type scriptedLLM struct {
-	replies []func(cb func(llm.StreamChunk)) // Consume one script per Chat call.
-	callN   int
-}
+type scriptedLLM struct{ timezone string }
 
-func (d *scriptedLLM) Name() string { return "scripted-demo" }
+func (scriptedLLM) Name() string { return "scripted-demo" }
 
-func (d *scriptedLLM) Chat(ctx context.Context, req llm.ChatRequest, cb func(llm.StreamChunk)) (llm.Usage, error) {
-	d.callN++
-	if d.callN <= len(d.replies) {
-		d.replies[d.callN-1](cb)
+func (d scriptedLLM) Chat(ctx context.Context, req llm.ChatRequest, emit func(llm.StreamChunk)) (llm.Usage, error) {
+	if err := ctx.Err(); err != nil {
+		return llm.Usage{}, err
 	}
-	// Emit a final done chunk so the agent can finish the message and turn.
-	cb(llm.StreamChunk{Kind: llm.ChunkDone})
-	return llm.Usage{PromptTokens: int(len(req.Messages)), CompletionTokens: 2}, nil
+	// Request a reading on the first step and use its value on the next.
+	last := req.Messages[len(req.Messages)-1].Content[0]
+	if last.ToolResult == nil {
+		input := map[string]any{}
+		if d.timezone != "" {
+			input["timezone"] = d.timezone
+		}
+		emit(llm.StreamChunk{Kind: llm.ChunkToolCall, ToolCall: &llm.ToolCall{
+			ID: "call-1", Name: tools.CurrentTimeName, Input: input,
+		}})
+	} else {
+		if last.ToolResult.IsError {
+			return llm.Usage{}, fmt.Errorf("clock: %s", last.ToolResult.Content)
+		}
+		var reading tools.CurrentTime
+		if err := json.Unmarshal([]byte(last.ToolResult.Content), &reading); err != nil {
+			return llm.Usage{}, err
+		}
+		now, err := time.Parse(time.RFC3339, reading.DateTime)
+		if err != nil {
+			return llm.Usage{}, err
+		}
+		zone := reading.TimeZone
+		if zone == "Local" {
+			zone = "本地"
+		}
+		if zone != "UTC" {
+			zone += "，UTC" + reading.UTCOffset
+		}
+		weekday := [...]string{"日", "一", "二", "三", "四", "五", "六"}
+		answer := fmt.Sprintf("当前时间为 %s，星期%s（%s）。", now.Format(time.DateTime), weekday[now.Weekday()], zone)
+		emit(llm.StreamChunk{Kind: llm.ChunkText, Text: answer})
+	}
+	emit(llm.StreamChunk{Kind: llm.ChunkDone})
+	return llm.Usage{}, nil
 }
 
 func main() {
-	ctx := context.Background()
-
-	// 1. Create the event-sourced session log for turn, step, assistant, and tool events.
-	sl := session.NewSessionLog(brand.NewSessionID("agent-loop-demo"))
-
-	// 2. Create the system prompt assembler with a persona section.
-	sys := sysprompt.New()
-	sys.Register("persona", 100, "你是一个使用 omnix 的演示 Agent。")
-
-	// 3. Create a tool pipeline with a demonstration tool: now returns the current time and triggers
-	// another step.
-	p := tools.NewPipeline().WithTool(&tools.Tool{
-		Name:        "now",
-		Description: "返回当前时间",
-		Execute: func(ctx context.Context, input map[string]any) (any, error) {
-			return map[string]any{"time": time.Now().Format(time.RFC3339)}, nil
-		},
-	})
-
-	// 4. The scripted LLM first calls now, then returns final text, demonstrating tool execution and
-	// continuation within one turn.
-	adapter := &scriptedLLM{
-		replies: []func(cb func(llm.StreamChunk)){
-			func(cb func(llm.StreamChunk)) {
-				cb(llm.StreamChunk{Kind: llm.ChunkToolCall, ToolCall: &llm.ToolCall{
-					ID: "call-1", Name: "now", Input: map[string]any{},
-				}})
-			},
-			func(cb func(llm.StreamChunk)) {
-				cb(llm.StreamChunk{Kind: llm.ChunkText, Text: "当前时间已获取。"})
-			},
-		},
+	zone := flag.String("timezone", "", "IANA time zone, e.g. Asia/Shanghai (defaults to local time)")
+	flag.Parse()
+	if err := run(*zone); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
-
-	// 5. Pipeline registrations provide both model schemas and execution lookup.
-	a := agent.NewAgent(brand.NewSessionID("agent-loop-demo"), sl, sys, p, adapter)
-	defer a.Dispose()
-
-	// 6. Submit a turn asynchronously; a cancellable parent context may be supplied (H01).
-	a.SetRunContext(ctx, 30*time.Second)
-	if err := a.Run("现在几点？"); err != nil {
-		fmt.Printf("Run 失败: %v\n", err)
-		return
-	}
-
-	// 7. Wait for all accepted turns, including tool continuation steps.
-	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	if err := a.WhenIdle(waitCtx); err != nil {
-		fmt.Printf("等待失败: %v\n", err)
-		return
-	}
-
-	// 9. Print the event stream to show the nested turn/step structure.
-	printEvents(sl)
-	fmt.Println("\nAgent Turn/Step 循环示例完成。")
 }
 
-// printEvents prints the session event sequence to expose the nested loops.
-func printEvents(sl *session.SessionLog) {
-	seq := 0
-	for _, ev := range sl.Events() {
-		seq++
-		_ = seq
-		fmt.Printf("  #%d %s\n", ev.Seq, ev.Type)
+func run(zone string) error {
+	id := brand.NewSessionID("agent-loop-demo")
+	sl := session.NewSessionLog(id)
+	sys := sysprompt.New()
+	sys.Register("persona", sysprompt.SectionOrderPersona, "你是一个使用 omnix 的演示 Agent。")
+
+	// The pipeline provides both the model schema and the implementation.
+	p := tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
+	a := agent.NewAgent(id, sl, sys, p, scriptedLLM{timezone: zone}, agent.AgentOptions{MaxSteps: 2})
+	defer a.Dispose()
+
+	// Run is asynchronous. Use the same deadline for execution and waiting.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	a.SetRunContext(ctx, 0)
+	if err := a.Run("现在几点？"); err != nil {
+		return err
 	}
+	if err := a.WhenIdle(ctx); err != nil {
+		return err
+	}
+
+	// Inspect the event sequence and print the model's final answer.
+	for _, ev := range sl.Events() {
+		fmt.Printf("  #%d %s\n", ev.Seq, ev.Type)
+		switch data := ev.Data.(type) {
+		case session.AssistantMessageData:
+			if data.Content != "" {
+				fmt.Println(data.Content)
+			}
+		case session.AgentErrorData:
+			return fmt.Errorf("agent: %s", data.Message)
+		case session.TurnEndData:
+			if data.Reason != session.ReasonFinished {
+				return fmt.Errorf("turn ended: %s", data.Reason)
+			}
+		}
+	}
+	return nil
 }

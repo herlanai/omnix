@@ -4,6 +4,20 @@
 
 工具由模型可见的名称、schema 和 Go 执行函数组成。`Pipeline` 校验参数、调用选中的单个工具，并执行前后中间件。只有显式接入约束后才会产生对应的权限控制；外部副作用仍由应用负责。
 
+## 获取当前时间
+
+创建 Agent 前注册内置的 [`get_current_time`](../../pkg/tools/current_time.go)。工具直接读取本机时钟，无需联网或 API Key。单独调用 `NewPipeline()` 仍会得到空流水线。
+
+```go
+pipeline := tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
+```
+
+模型可以用 `{}` 查询宿主本地时间，或传入 `{"timezone":"Asia/Shanghai"}` 查询指定 IANA 时区。已知用户时区时，先用 `time.LoadLocation` 加载并处理错误，再用 `tools.NewCurrentTimeToolIn(loc)` 注册用户的默认时区。显式指定的时区仅对本次调用生效。无效时区会返回工具错误。部署环境缺少时区数据时，可使用 `-tags timetzdata` 编译。
+
+每次调用只读取一次时钟。结果包含 `datetime`（RFC 3339 格式）、`weekday`（英文星期名）、`timezone`、`utc_offset` 和 `unix_seconds`。时区显示为 `Local` 时指宿主本地时区。建议让模型在回答依赖“今天”或“现在”的新问题时重新取时。使用工具白名单时，在需要查询时间的步骤中加入 `tools.CurrentTimeName`。
+
+运行 `go run ./examples/agent_loop -timezone America/New_York` 即可[离线体验](../../examples/agent_loop/main.go)。[交互聊天](../../examples/chat/main.go)和[网页问答](../../examples/web_agent/main.go)也已注册该工具，这两个示例会调用真实模型。
+
 ## 使用显式策略运行工具
 
 将以下完整程序保存为 `/tmp/omnix-tools-guide.go`，在仓库根目录执行 `go run /tmp/omnix-tools-guide.go`。它先执行一次工具，再通过 pre-execute 中间件拒绝同一工具。

@@ -4,6 +4,20 @@
 
 A tool combines a model-visible name and schema with a Go execution function. `Pipeline` validates arguments, invokes one selected tool, and runs middleware around the invocation. Permissions and external effects remain application responsibilities unless you wire enforcement explicitly.
 
+## Get the current time
+
+Register the built-in [`get_current_time`](../../pkg/tools/current_time.go) before creating the Agent. The clock runs locally without a network request or a key. An empty `NewPipeline()` still exposes no tools.
+
+```go
+pipeline := tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
+```
+
+The model can call it with `{}` for the host's local time or `{"timezone":"Asia/Shanghai"}` for a specific IANA time zone. To use a known user's time zone by default, load it with `time.LoadLocation`, handle the error and register `tools.NewCurrentTimeToolIn(loc)` instead. Explicit zones apply to one call. An invalid zone returns a tool error. For deployments without zone data, build with `-tags timetzdata`.
+
+Each call samples the clock once. The result includes `datetime` (RFC 3339), `weekday`, `timezone`, `utc_offset` and `unix_seconds`. A zone label of `Local` refers to the host. Ask the model to get a fresh reading for each question that depends on today's date or the current time. If you restrict tools by name, include `tools.CurrentTimeName` on steps that need the clock.
+
+Run the [offline demo](../../examples/agent_loop/main.go) with `go run ./examples/agent_loop -timezone America/New_York`. The [interactive chat](../../examples/chat/main.go) and [web agent](../../examples/web_agent/main.go) also register the clock. Those two examples use a live model.
+
 ## Run a tool with an explicit policy
 
 Save this complete program as `/tmp/omnix-tools-guide.go`. Run `go run /tmp/omnix-tools-guide.go` from the repository root. It invokes a tool once, then denies the same tool through pre-execute middleware.
