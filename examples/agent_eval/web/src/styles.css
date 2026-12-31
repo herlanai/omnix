@@ -252,22 +252,22 @@ aside { flex: none; width: 284px; background: #f7f9f8; border-right: 1px solid v
 }
 
 
-/* Computer Use */
-.computer-entry {
+/* Tool workspaces */
+.tool-entry {
   display: flex; align-items: center; gap: 9px; flex: none; height: 39px; margin: 9px 0 -6px;
   padding: 0 13px; font-weight: 500; border-radius: 9px; color: #425650;
 }
-.computer-entry svg:last-child { margin-left: auto; color: #88a099; }
-.computer-entry:hover, .computer-entry[aria-pressed=true] { background: #e0f3ec; color: #05715f; }
-.computer-intro { text-align: center; margin: auto; padding: 25px 0; width: min(100%, 490px); }
-.computer-icon {
+.tool-entry svg:last-child { margin-left: auto; color: #88a099; }
+.tool-entry:hover, .tool-entry[aria-pressed=true] { background: #e0f3ec; color: #05715f; }
+.tool-intro { text-align: center; margin: auto; padding: 25px 0; width: min(100%, 490px); }
+.tool-icon {
   display: grid; place-items: center; margin: 0 auto 18px; width: 66px; height: 66px; border-radius: 20px;
   color: #07856c; background: #e3f8f0; border: 1px solid #cdede1; box-shadow: inset 0 3px 0 #fff7;
 }
-.computer-intro h1 { font-size: 26px; font-weight: 630; letter-spacing: -.65px; }
-.computer-intro p { margin: 10px auto 22px; font-size: 14px; line-height: 1.8; color: #687a74; }
-.computer-intro .secondary { display: block; margin-top: 9px; font-size: 12px; }
-.computer-intro > button { padding-inline: 22px; }
+.tool-intro h1 { font-size: 26px; font-weight: 630; letter-spacing: -.65px; }
+.tool-intro p { margin: 10px auto 22px; font-size: 14px; line-height: 1.8; color: #687a74; }
+.tool-intro .secondary { display: block; margin-top: 9px; font-size: 12px; }
+.tool-intro > button { padding-inline: 22px; }
 .task-examples { display: grid; margin: 0 auto 23px; gap: 8px; max-width: 390px; }
 .task-examples button {
   padding: 12px 14px; border: 1px solid var(--line); border-radius: 11px; display: flex; align-items: center;
@@ -290,15 +290,96 @@ aside { flex: none; width: 284px; background: #f7f9f8; border-right: 1px solid v
   background: #f4af3347; border: 2px solid #ffa51c; box-shadow: 0 0 0 5px #ffab393d;
 }
 .cursor-point svg { margin: 5px; }
-.computer-log { font-size: 13px; color: var(--soft); margin: 0 0 12px; }
-.computer-log summary { width: fit-content; }
+.tool-log { font-size: 13px; color: var(--soft); margin: 0 0 12px; }
+.tool-log summary { width: fit-content; }
+.knowledge-picker { display: flex; align-items: center; border-radius: 8px; background: #ecf8f3; }
+.composer-actions .knowledge-picker button + button { padding-inline: 4px; color: var(--green); }
+.knowledge-sources { margin-top: 14px; font-size: 13px; }
+.knowledge-sources h3 { font-size: 12px; color: var(--soft); margin-bottom: 5px; }
+.knowledge-sources details { border-bottom: 1px solid var(--line); }
+.knowledge-sources summary { list-style: none; display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+.knowledge-sources summary::-webkit-details-marker { display: none; }
+.knowledge-sources summary span { background: #e3f7f0; color: var(--green); font-size: 12px; padding: 2px 7px; border-radius: 6px; }
+.knowledge-sources strong { flex: 1; min-width: 0; font-weight: 500; }
+.knowledge-sources small, .knowledge-sources svg { color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.knowledge-sources details[open] svg { transform: rotate(90deg); }
+.knowledge-sources p { white-space: pre-wrap; line-height: 1.75; padding: 10px 14px; background: #f6f9f8; border-radius: 10px; margin-bottom: 10px; }
+.knowledge-sources details > small { display: block; margin-bottom: 10px; }
+@media (max-width: 355px) {
+  .composer-actions:has(.knowledge-picker) .vline { display: none; }
+  .composer-actions:has(.knowledge-picker) button:not(.send) { padding-inline: 4px; gap: 4px; }
+}
 @media (max-width: 630px), (max-height: 730px) {
-  .computer-intro h1 { font-size: 22px; }
-  .computer-intro p { font-size: 13px; margin: 8px auto 15px; }
-  .computer-icon { width: 50px; height: 50px; margin-bottom: 12px; border-radius: 16px; }
-  .computer-icon svg { width: 24px; }
+  .tool-intro h1 { font-size: 22px; }
+  .tool-intro p { font-size: 13px; margin: 8px auto 15px; }
+  .tool-icon { width: 50px; height: 50px; margin-bottom: 12px; border-radius: 16px; }
+  .tool-icon svg { width: 24px; }
   .task-examples button { padding: 10px 12px; font-size: 13px; }
   .task-examples { margin-bottom: 15px; }
-  .computer-intro { padding-block: 17px; }
+  .tool-intro { padding-block: 17px; }
   .screen-controls { padding-inline: 9px; }
+}
+
+/* 3D model examples and exported mesh */
+.tool-intro.model-intro { width: min(100%, 660px); }
+.model-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 20px; }
+.model-gallery button, .model-result {
+  overflow: hidden; text-align: left; border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 3px 12px #143d3308;
+}
+.model-gallery button:hover { border-color: #96d5c5; box-shadow: 0 4px 14px #326c5f0d; }
+.model-gallery img, .model-picture img { width: 100%; object-fit: contain; background: #ebeff3; }
+.model-gallery img { max-height: 27dvh; }
+.model-gallery span { display: grid; grid-template-columns: 1fr auto; gap: 3px; padding: 11px 15px; color: var(--soft); font-size: 12px; }
+.model-gallery strong { color: var(--ink); font-size: 15px; font-weight: 550; }
+.model-gallery span svg { grid-area: 1/2/3; align-self: center; color: var(--green); }
+.model-result { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, .94fr); max-width: 664px; margin: 14px 0; }
+.model-picture { position: relative; cursor: zoom-in; background: #ebeff3; }
+.model-picture span { position: absolute; right: 12px; bottom: 12px; background: #ffffffdb; padding: 7px; border-radius: 8px; }
+.model-data { display: flex; flex-direction: column; gap: 15px; padding: 22px; }
+.model-data h3, .model-actions, .model-actions span, .model-download, .model-download span { display: flex; align-items: center; gap: 7px; }
+.model-data h3 { font-size: 16px; font-weight: 580; }
+.model-data h3 svg { color: var(--green); }
+.model-data dl { display: grid; grid-template-columns: auto 1fr; gap: 8px; font-size: 13px; }
+.model-data dt { color: var(--soft); }
+.model-data dd { text-align: right; font-variant-numeric: tabular-nums; }
+.model-data dt:first-child, .model-data dd:nth-child(2) { grid-column: 1/-1; text-align: left; }
+.model-data dd:nth-child(2) { font-weight: 550; font-size: 15px; margin: -4px 0 4px; }
+.model-actions { justify-content: space-between; margin-top: auto; font-size: 13px; }
+.model-download { grid-column: 1/-1; border-top: 1px solid var(--line); padding: 9px 15px; }
+.model-download span { margin-right: auto; color: var(--soft); font-size: 13px; }
+.model-download button { color: var(--green); font-size: 13px; }
+.model-result .notice { grid-column: 1/-1; margin: 0; }
+.mesh-dialog { max-width: min(838px, max(300px, 100dvh - 148px)); padding: 18px; gap: 10px; }
+.mesh-dialog h2 { line-height: 1.5; }
+.mesh-stage {
+  position: relative; aspect-ratio: 1; overflow: hidden; border-radius: 12px;
+  background: radial-gradient(ellipse at 40% 30%, #f7fafc 5%, #e3eaf0);
+}
+.mesh-stage img, .mesh-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mesh-stage canvas { cursor: grab; touch-action: none; }
+.mesh-stage canvas:active { cursor: grabbing; }
+.mesh-stage [aria-hidden="true"] { visibility: hidden; }
+.mesh-toolbar { display: flex; align-items: center; }
+.mesh-toolbar:empty { display: none; }
+.mesh-toolbar button:first-child { margin-right: auto; }
+.mesh-dialog .secondary { margin-top: -4px; font-size: 12px; }
+@media (max-width: 600px) {
+  .model-gallery { gap: 10px; margin-bottom: 15px; }
+  .model-gallery span { padding: 10px; }
+  .model-result { display: block; }
+  .model-picture { display: block; width: 100%; }
+  .model-picture img { height: min(28dvh, 270px); }
+  .model-data { padding: 12px 16px; gap: 10px; }
+  .model-data h3 { display: none; }
+  .model-data dl { gap: 5px; }
+  .model-download { gap: 1px; padding: 5px 10px; }
+  .model-download button { padding-inline: 8px; font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .model-gallery { grid-template-columns: 1fr; }
+  .model-gallery button { display: flex; align-items: center; }
+  .model-gallery img { width: 72px; height: 72px; }
+  .model-gallery span { flex: 1; padding: 8px 16px; }
+  .mesh-dialog { padding: 14px; }
 }

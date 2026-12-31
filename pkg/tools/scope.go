@@ -31,6 +31,10 @@ func WithAllowedTools(ctx context.Context, names []string) context.Context {
 // HasToolScope reports whether the context limits the available tool names.
 func HasToolScope(ctx context.Context) bool { return scopeFrom(ctx) != nil }
 
+// WithParentScope intersects the caller's tool scope with a host policy
+// without replacing either context's other values or mutating the policy.
+func WithParentScope(ctx, host context.Context) context.Context { return inheritScope(ctx, host) }
+
 // ToolAllowed checks the immutable scope shared by a step and its nested calls.
 func ToolAllowed(ctx context.Context, name string) bool {
 	scope := scopeFrom(ctx)

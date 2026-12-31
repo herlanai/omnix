@@ -275,6 +275,10 @@ func (p *Pipeline) dispatch(ctx context.Context, ec *ExecContext, tool *Tool) {
 	}
 }
 
+// DeniedCode distinguishes an explicit policy refusal from an ordinary
+// execution or argument error. Never infer authorization from error text.
+const DeniedCode = "TOOL_DENIED"
+
 func (p *Pipeline) runStages(ctx context.Context, ec *ExecContext, tool *Tool) *ToolCallResult {
 	fail := func(err error) bool {
 		if err == nil {
@@ -296,6 +300,7 @@ func (p *Pipeline) runStages(ctx context.Context, ec *ExecContext, tool *Tool) *
 	}
 	if ec.Denied {
 		fail(fmt.Errorf("denied by pre-execute middleware"))
+		ec.Result.ErrorCode = DeniedCode
 		return ec.Result
 	}
 	p.dispatch(ctx, ec, tool)
@@ -305,6 +310,7 @@ func (p *Pipeline) runStages(ctx context.Context, ec *ExecContext, tool *Tool) *
 	fail(p.post.Run(ctx, ec))
 	if ec.Denied {
 		ec.Result.IsError = true
+		ec.Result.ErrorCode = DeniedCode
 		if ec.Result.Error == "" {
 			ec.Result.Error = "blocked by post-execute middleware"
 		}

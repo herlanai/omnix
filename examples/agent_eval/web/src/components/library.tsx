@@ -1,6 +1,6 @@
 import { useState } from "react"
 import {
-  ArrowUpRight, Boxes, Braces, CheckCircle2, ChevronDown, ChevronRight,
+  ArrowUpRight, BookOpenText, Box, Boxes, Braces, CheckCircle2, ChevronDown, ChevronRight,
   CircleX, Clock3, CodeXml, FlaskConical, History, ListTree, MessageSquare,
   MessagesSquare, MonitorPlay, Network, Plus, RefreshCcw, Search, Settings2, ShieldCheck,
   Trash2, Wrench, X, type LucideIcon,
@@ -53,13 +53,15 @@ interface LibraryProps {
   busy: boolean
   start: (test?: TestCase) => void
   startComputer: () => void
+  startKnowledge: () => void
+  startModel: () => void
   open: (t: Thread) => void
   remove: (id: string) => void
   settings: () => void
   close: () => void
 }
 
-export function Library({ config, model, history, current, busy, start, startComputer, open, remove, settings, close }: LibraryProps) {
+export function Library({ config, model, history, current, busy, start, startComputer, startKnowledge, startModel, open, remove, settings, close }: LibraryProps) {
   const [recent, setRecent] = useState(false)
   const [search, setSearch] = useState("")
   const [expanded, setExpanded] = useState<string[]>(["time", "tools"])
@@ -76,8 +78,14 @@ export function Library({ config, model, history, current, busy, start, startCom
       <Button className="new-chat" disabled={busy} onClick={() => start()}>
         <Plus className="size-[18px]" />新对话<kbd>⌘ K</kbd>
       </Button>
-      <button className="computer-entry" disabled={busy} aria-pressed={!!current?.computer} onClick={startComputer}>
+      <button className="tool-entry" disabled={busy} aria-pressed={!!current?.computer} onClick={startComputer}>
         <MonitorPlay size={17} />Computer Use<ChevronRight size={15} />
+      </button>
+      <button className="tool-entry" disabled={busy} aria-pressed={!!current?.knowledge} onClick={startKnowledge}>
+        <BookOpenText size={17} />知识库<ChevronRight size={15} />
+      </button>
+      <button className="tool-entry" disabled={busy} aria-pressed={!!current?.model3d} onClick={startModel}>
+        <Box size={17} />3D 建模<ChevronRight size={15} />
       </button>
       <div className="tabs">
         <button aria-pressed={!recent} onClick={() => { setRecent(false); setSearch("") }}>
@@ -98,7 +106,8 @@ export function Library({ config, model, history, current, busy, start, startCom
           {items.map(h => (
             <div className={"history-row" + (current?.id === h.id ? " active" : "")} key={h.id}>
               <button disabled={busy} onClick={() => open(h)}>
-                {h.computer ? <MonitorPlay size={15} /> : h.test ? <FlaskConical size={15} /> : <MessageSquare size={15} />}
+                {h.model3d ? <Box size={15} /> : h.knowledge ? <BookOpenText size={15} /> : h.computer ? <MonitorPlay size={15} /> :
+                  h.test ? <FlaskConical size={15} /> : <MessageSquare size={15} />}
                 <span>{h.title}</span>
               </button>
               <Button size="icon-xs" variant="ghost" aria-label={"删除 " + h.title} disabled={busy}

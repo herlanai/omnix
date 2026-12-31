@@ -18,7 +18,9 @@ go get github.com/herlanai/omnix
 go run ./examples/agent_loop
 ```
 
-这个示例使用本地适配器，不需要 API Key。[Agent 指南](agent.md) 提供完整离线程序，说明如何从事件日志读取执行结果。接着可以通过[工具指南](tools.md) 注册工具并使用执行流水线调用。
+离线示例只读取一次时钟，再用同一次读数回答追问，无需 API Key。[多轮对话指南](agent-runtime.md)介绍同步接口 `harness.New(a)`，[Agent 指南](agent.md)介绍异步执行与事件日志。
+
+交互测试可运行 `go run ./examples/agent_eval -chat` 并打开 [Agent Lab](http://127.0.0.1:7820/)。使用内置示例，即可离线试用[知识库检索](http://127.0.0.1:7820/?tool=knowledge)或 [3D 建模](http://127.0.0.1:7820/?tool=model3d)。
 
 ## 阅读导航
 
@@ -26,7 +28,10 @@ go run ./examples/agent_loop
 | --- | --- |
 | [运行时架构](architecture.md) | Turn/Step 执行、事件、投影以及组件职责。 |
 | [运行 Agent](agent.md) | 构造、提交请求、读取结果、取消和关闭。 |
-| [评测 Agent 能力](agent-eval.md) | 离线自检、在线模型评测、失败分析与提示词对照实验。 |
+| [多轮对话与工具调用限制](agent-runtime.md) | 复用对话、按需发现工具，限制历史轮数、调用次数和连续失败次数。 |
+| [评测 Agent 能力](agent-eval.md) | 离线或使用 DeepSeek 运行 27 道评测题，分析失败并对比提示词。 |
+| [知识库检索与引用](knowledge.md) | 检索本地文件或 RAGFlow，分页读取片段并核对来源。 |
+| [3D 建模](model3d.md) | 构建网格、检查尺寸、渲染 PNG 预览并导出 GLB、STL 或 OBJ。 |
 | [Computer Use](computer-use.md) | 让 Agent 观察并操作隔离的 Chromium 页面或经授权的 macOS 窗口。 |
 | [工作区编程 Agent](coding.md) | 符号定位、批量修改与执行检查。另见 [100 个开源项目调研](../agent-harness-100.md)。 |
 | [项目技能与分阶段任务](skill-orders.md) | 按需加载技能、规划任务、并行执行、验收与重试。 |

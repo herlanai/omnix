@@ -16,8 +16,11 @@ import (
 	"github.com/herlanai/omnix/pkg/agent"
 	"github.com/herlanai/omnix/pkg/brand"
 	"github.com/herlanai/omnix/pkg/credentials"
+	"github.com/herlanai/omnix/pkg/harness"
+	"github.com/herlanai/omnix/pkg/knowledge"
 	"github.com/herlanai/omnix/pkg/llm"
 	"github.com/herlanai/omnix/pkg/llm/provider_deepseek"
+	"github.com/herlanai/omnix/pkg/model3d"
 	"github.com/herlanai/omnix/pkg/session"
 	"github.com/herlanai/omnix/pkg/sysprompt"
 	"github.com/herlanai/omnix/pkg/tools"
@@ -36,16 +39,19 @@ type chatRequest struct {
 	CaseID       string           `json:"caseId"`
 	Prompts      []string         `json:"prompts"`
 	Computer     *computerRequest `json:"computer,omitempty"`
+	Knowledge    string           `json:"knowledge,omitempty"`
+	Model3D      bool             `json:"model3d,omitempty"`
+	Previous     string           `json:"previous,omitempty"`
+	memory       *continuationCache
+	library      *knowledge.Session
 }
 
 type chatService struct {
-	op       options
-	provider []provider_deepseek.Option
-	browser  func(context.Context, []computerTask) (computerBrowser, error)
-}
-
-func chatAPI(op options) http.Handler {
-	return chatService{op: op}
+	op            options
+	memory        *continuationCache
+	provider      []provider_deepseek.Option
+	browser       func(context.Context, []computerTask) (computerBrowser, error)
+	local, remote knowledge.Retriever
 }
 
 // Read the local config on each request. Only send fields used by the UI,
@@ -71,6 +77,9 @@ func (s chatService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	isEval := r.URL.Path == "/api/eval"
 	switch {
+	case r.URL.Path == "/api/model/export" || r.URL.Path == "/api/model/preview":
+		modelFile(w, r)
+		return
 	case r.Method == http.MethodGet && r.URL.Path == "/api/config":
 		cfg, err := s.config()
 		var cases []map[string]any
@@ -80,7 +89,8 @@ func (s chatService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				"title": c.Title, "prompts": c.Prompts, "smoke": c.Smoke,
 			})
 		}
-		_ = out.Encode(map[string]any{"configured": err == nil, "model": cfg.Model, "cases": cases})
+		_ = out.Encode(map[string]any{"configured": err == nil, "model": cfg.Model, "cases": cases,
+			"ragflow": s.remote != nil, "localDocs": s.op.knowledgeDir != ""})
 		return
 	case !isEval && r.URL.Path != "/api/chat" && r.URL.Path != "/api/config":
 		fail(http.StatusNotFound, "接口不存在")
@@ -101,9 +111,33 @@ func (s chatService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusBadRequest, "请选择在线或离线模式，系统提示不能超过 32768 字节")
 		return
 	}
+	if !isEval && req.Mode == "live" && req.Knowledge == "" && req.Computer == nil {
+		req.memory = s.memory
+	}
+	if req.Previous != "" && (req.memory == nil || len(req.Previous) > 64) {
+		fail(http.StatusBadRequest, "此模式不支持历史工具记录")
+		return
+	}
+	if req.Model3D {
+		if isEval || req.Computer != nil || req.Knowledge != "" {
+			fail(http.StatusBadRequest, "3D 建模仅可用于独立对话")
+			return
+		}
+		if !reserveModel() {
+			fail(http.StatusTooManyRequests, "建模任务繁忙，请稍后再试")
+			return
+		}
+		defer releaseModel()
+	}
 	if req.Computer != nil && (isEval || !req.Computer.valid()) {
 		fail(http.StatusBadRequest, "Computer Use 仅支持独立测试清单，最多 20 项，每项 1 至 80 字")
 		return
+	}
+	if req.Knowledge != "" {
+		if isEval || req.Computer != nil || req.attachKnowledge(s) != nil {
+			fail(http.StatusBadRequest, "请选择已配置的知识库，并在独立对话中使用")
+			return
+		}
 	}
 	var c scenario
 	var modified bool
@@ -180,6 +214,10 @@ func (s chatService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"outputTokens": v.OutputTokens, "result": v, "modified": modified})
 	} else if req.Computer != nil {
 		s.computerChat(ctx, req, adapter, key, send)
+	} else if req.Model3D && adapter == nil {
+		offlineModel(ctx, req.Messages[len(req.Messages)-1].Content, send)
+	} else if req.library != nil && adapter == nil {
+		req.retrieve(ctx, send)
 	} else if adapter == nil {
 		offlineChat(ctx, req.Messages[len(req.Messages)-1].Content, send)
 	} else {
@@ -267,34 +305,41 @@ func (r chatRequest) chat(ctx context.Context, adapter llm.LLMAdapter, key strin
 	}
 	sys := sysprompt.New()
 	sys.Register("chat", sysprompt.SectionOrderPersona, "你是 OmniX 助手。根据用户的要求回答，必要时使用工具，并以实际结果为准。")
-	sys.Register("clock", sysprompt.SectionOrderPolicy, "回答依赖当前时间或日期的问题时，重新调用 get_current_time。按用户指定的地区选择时区，注明实际使用的时区。")
+	if !r.Model3D {
+		sys.Register("clock", sysprompt.SectionOrderPolicy, "回答依赖当前时间或日期的问题时，重新调用 get_current_time。按用户指定的地区选择时区，注明实际使用的时区。")
+	}
 	pipeline := tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
-	opts := agent.AgentOptions{Model: r.Model, MaxSteps: 5, MaxToolCallsPerStep: 8, MaxTokens: 4096}
+	opts := agent.AgentOptions{Model: r.Model, MaxSteps: 5, MaxToolCallsPerTurn: 16, MaxToolCallsPerStep: 8, MaxTokens: 4096, MaxConsecutiveToolFailures: 3, StopBatchOnDenial: true}
+	var studio model3d.Studio
+	if r.Model3D {
+		sys.Register("model3d", sysprompt.SectionOrderPolicy, modelPolicy)
+		pipeline = tools.NewPipeline().WithTool(studio.Tool())
+		opts.MaxToolCallsPerStep, opts.MaxTokens = 1, 8192
+	}
+	if r.library != nil {
+		sys.Register("knowledge", sysprompt.SectionOrderPolicy, knowledgePolicy)
+		r.library.Register(pipeline)
+		opts.MaxSteps, opts.MaxToolCallsPerStep = 8, 3
+	}
 	if computer != nil {
 		sys.Register("computer", sysprompt.SectionOrderPolicy, computerPolicy)
 		pipeline.WithTool(computer.session.Tool())
 		opts.MaxSteps, opts.MaxToolCallsPerStep = 18, 1
 	}
 	m := &meter{LLMAdapter: adapter}
-	stream := &chatStream{LLMAdapter: m, log: log, key: key, send: send}
+	prev := r.memory.resume(r, key)
+	stream := &chatStream{LLMAdapter: m, previous: prev, history: last, log: log, key: key, send: send, holdText: r.library != nil || r.Model3D}
 	a := agent.NewAgent(id, log, sys, pipeline, stream, opts)
-	a.SetRunContext(ctx, 0)
-	err := a.Run(r.Messages[last].Content)
-	if err == nil {
-		err = a.WhenIdle(ctx)
+	if r.library != nil {
+		a.SetBeforeStop(r.reviewKnowledge(log), 1)
 	}
-	// Join the driver before reading the meter or writing the last event,
-	// including on timeout and browser disconnect.
+	if r.Model3D {
+		a.SetBeforeStop(reviewModel(log), 1)
+	}
+	turn, err := harness.New(a).Run(ctx, r.Messages[last].Content)
 	a.Dispose()
 	stream.tools()
-	events := log.Events()
-	var end session.TurnEndData
-	for _, event := range events {
-		if d, ok := event.Data.(session.TurnEndData); ok {
-			end = d
-		}
-	}
-	if err != nil || end.Reason != session.ReasonFinished {
+	if err != nil || turn.Reason != session.ReasonFinished {
 		message := "对话未完成，请重试或开启新对话"
 		switch {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
@@ -311,14 +356,39 @@ func (r chatRequest) chat(ctx context.Context, adapter llm.LLMAdapter, key strin
 			message = strings.TrimSpace("模型额度不足，请检查账户余额 " + m.detail)
 		case m.failure != "":
 			message = strings.TrimSpace("模型请求失败 (" + m.failure + ") " + m.detail)
+		case r.library != nil:
+			message = "未取得可核对的知识库答复，请检查检索结果与引用后重试"
+		case r.Model3D:
+			message = "未生成有效的 3D 模型，请检查建模参数或简化部件后重试"
 		}
 		send(map[string]any{"type": "error", "text": message})
 		return
 	}
 	if stream.pending != "" {
-		send(map[string]any{"type": "text", "text": stream.pending})
+		stream.text(stream.pending)
 	}
 	done := map[string]any{"type": "done", "requests": m.requests, "inputTokens": m.input, "outputTokens": m.output}
+	if r.Model3D {
+		artifact, err := modelPreview(ctx, &studio, lastBuild(log))
+		if err != nil {
+			send(map[string]any{"type": "error", "text": err.Error()})
+			return
+		}
+		done["artifact"] = artifact
+	}
+	if stream.holdText {
+		stream.text(strings.ReplaceAll(turn.Answer, key, "[redacted]"))
+	}
+	if r.memory != nil && ctx.Err() == nil {
+		var obs observation
+		obs.addEvents(turn.Events)
+		if token := r.memory.remember(r, key, stream.visible.String(), prev, obs.Calls); token != "" {
+			done["continuation"] = token
+		}
+	}
+	if r.library != nil {
+		done["sources"] = r.library.Sources()
+	}
 	if computer != nil {
 		if computer.failure != "" {
 			send(map[string]any{"type": "error", "text": computer.failure})
@@ -335,21 +405,31 @@ func (r chatRequest) chat(ctx context.Context, adapter llm.LLMAdapter, key strin
 // assistant text and actual completed tool calls from the session log.
 type chatStream struct {
 	llm.LLMAdapter
+	holdText     bool
+	previous     continuation
+	history      int
+	visible      strings.Builder
 	log          *session.SessionLog
 	send         chatSend
 	key, pending string
 	reported     int
 }
 
+func (s *chatStream) text(text string) {
+	s.visible.WriteString(text)
+	s.send(map[string]any{"type": "text", "text": text})
+}
+
 func (s *chatStream) Chat(ctx context.Context, req llm.ChatRequest, emit func(llm.StreamChunk)) (llm.Usage, error) {
 	s.tools()
+	req.Messages = s.previous.restore(req.Messages, s.history)
 	return s.LLMAdapter.Chat(ctx, req, func(c llm.StreamChunk) {
 		emit(c)
-		if c.Kind != llm.ChunkText {
+		if c.Kind != llm.ChunkText || s.holdText {
 			return
 		}
 		if s.key == "" {
-			s.send(map[string]any{"type": "text", "text": c.Text})
+			s.text(c.Text)
 			return
 		}
 		// A provider echo may split the key across multiple SSE chunks.
@@ -360,7 +440,7 @@ func (s *chatStream) Chat(ctx context.Context, req llm.ChatRequest, emit func(ll
 		}
 		s.pending = text[len(text)-n:]
 		if n < len(text) {
-			s.send(map[string]any{"type": "text", "text": text[:len(text)-n]})
+			s.text(text[:len(text)-n])
 		}
 	})
 }

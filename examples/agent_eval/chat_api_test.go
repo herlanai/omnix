@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/herlanai/omnix/pkg/knowledge"
 	"github.com/herlanai/omnix/pkg/llm/provider_deepseek"
 	"github.com/herlanai/omnix/pkg/tools"
 )
@@ -46,6 +47,9 @@ func chatResponse(status int, body string) *http.Response {
 }
 
 type apiEvent struct {
+	Continuation                        string
+	Artifact                            *artifact3D
+	Sources                             []knowledge.Source
 	Type, Text                          string
 	Requests, InputTokens, OutputTokens int
 	Tool                                traceEntry

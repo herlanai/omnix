@@ -18,7 +18,9 @@ For local development, run commands from the repository root:
 go run ./examples/agent_loop
 ```
 
-The example uses a local adapter and needs no API key. The [agent guide](agent.md) includes a standalone offline program and explains how to read results from the event log. Then use the [tool guide](tools.md) to register a tool and execute it through a pipeline.
+This offline demo reads the clock once and uses that result to answer a follow-up. No API key is required. See [multi-turn conversations](agent-runtime.md) for the synchronous `harness.New(a)` interface or [running an agent](agent.md) for asynchronous execution and the event log.
+
+For an interactive test, run `go run ./examples/agent_eval -chat` and open [Agent Lab](http://127.0.0.1:7820/). Try [knowledge search](http://127.0.0.1:7820/?tool=knowledge) or [3D modeling](http://127.0.0.1:7820/?tool=model3d) with the included offline samples.
 
 ## Guides
 
@@ -26,7 +28,10 @@ The example uses a local adapter and needs no API key. The [agent guide](agent.m
 | --- | --- |
 | [Runtime architecture](architecture.md) | Turn/step execution, events, projections, and component ownership. |
 | [Running an agent](agent.md) | Construction, submissions, result handling, cancellation, and shutdown. |
-| [Evaluating agent behavior](agent-eval.md) | Offline checks, live DeepSeek runs, failure analysis and prompt comparisons. |
+| [Multi-turn conversations and tool limits](agent-runtime.md) | Reuse a conversation, discover tools and limit prior turns, calls and consecutive failures. |
+| [Evaluating agent behavior](agent-eval.md) | Run 27 cases offline or with DeepSeek, inspect failures and compare prompts. |
+| [Knowledge retrieval and citations](knowledge.md) | Search local files or RAGFlow, page through passages and verify sources. |
+| [3D modeling](model3d.md) | Build meshes, inspect dimensions, render PNG previews and export GLB, STL or OBJ. |
 | [Computer Use](computer-use.md) | Drive a local Chromium page or an authorized macOS window from an agent. |
 | [Workspace coding agent](coding.md) | Declaration lookup, multi-file edits and verification. See the [100-project survey in Chinese](../agent-harness-100.md). |
 | [Project skills and multi-stage orders](skill-orders.md) | On-demand instructions, planning, parallel workers, verification and retries. |

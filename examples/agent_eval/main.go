@@ -22,10 +22,11 @@ import (
 	"github.com/herlanai/omnix/pkg/llm/provider_deepseek"
 )
 
-const suiteVersion = "omnix-agent-v1"
+const suiteVersion = "omnix-agent-v2"
 const defaultConfig = "examples/agent_eval/config.local.json"
 
 type options struct {
+	knowledgeDir                                                   string
 	live, list, retryFailed                                        bool
 	config, model, only, suite, baseline, instructions, label, out string
 	repeat, maxRequests                                            int
@@ -46,6 +47,7 @@ func runCLI(ctx context.Context, args []string, out io.Writer) int {
 	f := flag.NewFlagSet("agent_eval", flag.ContinueOnError)
 	f.SetOutput(out)
 	f.BoolVar(&chat, "chat", false, "启动本机对话页，可选择离线演示或按用量计费的在线模型")
+	f.StringVar(&op.knowledgeDir, "knowledge-dir", "", "仅用于 -chat，用指定目录的 UTF-8 Markdown 和文本文件替换内置示例知识库")
 	f.IntVar(&port, "port", 7820, "本机对话页端口")
 	f.BoolVar(&op.list, "list", false, "列出题目 ID、类别和标题，不会发起模型请求")
 	f.BoolVar(&op.live, "live", false, "调用真实 DeepSeek 模型，按用量计费。默认仅离线自检")
@@ -66,7 +68,7 @@ func runCLI(ctx context.Context, args []string, out io.Writer) int {
 	} else if err != nil {
 		return 2
 	}
-	if f.NArg() != 0 || op.repeat < 1 || op.repeat > 10 || op.maxRequests < 1 || op.timeout <= 0 || op.out == "" {
+	if f.NArg() != 0 || op.repeat < 1 || op.repeat > 10 || op.maxRequests < 1 || op.timeout <= 0 || op.out == "" || !chat && op.knowledgeDir != "" {
 		fmt.Fprintln(out, "参数无效，请运行 -h 查看用法。密钥请放入环境变量或本地配置文件。")
 		return 2
 	}

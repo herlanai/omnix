@@ -4,15 +4,18 @@ import { CircleAlert } from "lucide-react"
 import { Composer, Options, TopBar } from "./components/controls"
 import { ComputerIntro, computerDemo } from "./components/computer"
 import { Exchange, Preview } from "./components/conversation"
+import { KnowledgeIntro } from "./components/knowledge"
 import { Library, Welcome } from "./components/library"
+import { ModelIntro } from "./components/model3d"
 import { Button } from "./components/ui/button"
 import { TooltipProvider } from "./components/ui/tooltip"
-import { getConfig, runAgent, type Config, type Run, type TestCase, type Thread } from "./lib/chat"
+import { getConfig, runAgent, type Config, type Knowledge, type Run, type TestCase, type Thread } from "./lib/chat"
 
 export function ChatApp() {
   const [config, setConfig] = useState<Config>()
   const [failed, setFailed] = useState(false)
-  const [model, setModel] = useState("offline")
+  const [chatModel, setChatModel] = useState("offline")
+  const [toolModel, setToolModel] = useState("offline")
   const [instructions, setInstructions] = useState("")
   const [panel, setPanel] = useState<"settings" | "details">()
   const [sidebar, setSidebar] = useState(true)
@@ -26,6 +29,10 @@ export function ChatApp() {
   const pinned = useRef(true)
   const busy = !!pending
   const computer = !!current?.computer
+  const knowledge = current?.knowledge
+  const model3d = current?.model3d
+  const model = knowledge || model3d ? toolModel : chatModel
+  const setModel = knowledge || model3d ? setToolModel : setChatModel
   const runs = current?.runs ?? []
   const preview = current?.test && !runs.length ? current.test : undefined
   const settings = () => setPanel("settings")
@@ -35,14 +42,15 @@ export function ChatApp() {
     setFailed(false)
     getConfig().then(info => {
       setConfig(info)
-      setModel(info.configured ? info.model : "offline")
+      setChatModel(info.configured ? info.model : "offline")
     }).catch(() => setFailed(true))
   }
   useEffect(() => {
     connect()
-    if (new URLSearchParams(window.location.search).get("tool") === "computer_use") {
-      startComputer()
-    }
+    const tool = new URLSearchParams(window.location.search).get("tool")
+    if (tool === "computer_use") startComputer()
+    if (tool === "knowledge") startKnowledge("local")
+    if (tool === "model3d") startModel()
     const narrow = window.matchMedia("(max-width: 820px)")
     const resize = () => setSidebar(!narrow.matches)
     resize()
@@ -56,6 +64,7 @@ export function ChatApp() {
   const open = useCallback((thread?: Thread) => {
     if (controller.current) return
     setCurrent(thread)
+    if (thread?.knowledge || thread?.model3d) setToolModel("offline")
     setPrompts(thread?.test?.prompts ?? [])
     setInput("")
     if (window.innerWidth <= 820) setSidebar(false)
@@ -71,6 +80,23 @@ export function ChatApp() {
     if (busy) return
     open({ id: crypto.randomUUID(), title: "Computer Use", computer: true, runs: [] })
     setInput(computerDemo)
+  }
+
+  function startKnowledge(source: Knowledge) {
+    if (source === "ragflow" && !config?.ragflow) return
+    open({ id: crypto.randomUUID(), title: "知识库", knowledge: source, runs: [] })
+  }
+
+  function startModel() {
+    open({ id: crypto.randomUUID(), title: "3D 建模", model3d: true, runs: [] })
+  }
+
+  function editSpec(spec: object) {
+    setToolModel("offline")
+    setInput(JSON.stringify(spec, null, 2))
+    const field = document.querySelector<HTMLTextAreaElement>(".composer textarea")
+    field?.focus()
+    field?.setSelectionRange(0, 0)
   }
 
   useEffect(() => {
@@ -91,10 +117,10 @@ export function ChatApp() {
     if (el && !preview && pinned.current) el.scrollTop = el.scrollHeight
   }, [current, pending, preview])
 
-  async function send(retry = false, demo = false) {
+  async function send(retry = false, demo?: string) {
     if (!config || controller.current) return
     const prior = retry ? runs.slice(0, -1) : runs
-    const questions = preview ? prompts : retry ? runs.at(-1)!.prompts : [demo ? computerDemo : input.trim()]
+    const questions = preview ? prompts : retry ? runs.at(-1)!.prompts : [demo ?? input.trim()]
     if (questions.some(p => !p.trim())) return
     const thread = current ?? { id: crypto.randomUUID(), title: questions[0].slice(0, 60), runs: [] }
     if (demo) setModel("offline")
@@ -102,7 +128,7 @@ export function ChatApp() {
     controller.current = abort
     const started = performance.now()
     let latest: Run = { model: demo ? "offline" : model, prompts: questions, answers: [], tools: [],
-      screens: computer ? [] : undefined, requests: 0, inputTokens: 0, outputTokens: 0, ms: 0 }
+      screens: computer ? [] : undefined, knowledge, model3d, requests: 0, inputTokens: 0, outputTokens: 0, ms: 0 }
     if (retry) setCurrent({ ...thread, runs: prior })
     else setInput("")
     setPending(latest)
@@ -120,7 +146,8 @@ export function ChatApp() {
     } finally {
       controller.current = null
       setPending(undefined)
-      const title = computer && !prior.length ? questions[0].slice(0, 60) : thread.title
+      const title = (computer || knowledge || model3d) && !prior.length ?
+        model3d && questions[0].startsWith("{") ? "自定义 3D 模型" : questions[0].slice(0, 60) : thread.title
       const next = { ...thread, title, runs: [...prior, latest] }
       setCurrent(next)
       setHistory(list => [next, ...list.filter(t => t.id !== next.id)])
@@ -133,7 +160,9 @@ export function ChatApp() {
         {sidebar && <>
           <button className="backdrop" aria-label="收起侧边栏" onClick={() => setSidebar(false)} />
           <aside>
-            <Library config={config} model={model} history={history} current={current} busy={busy} start={start} open={open} startComputer={startComputer}
+            <Library config={config} model={chatModel} history={history} current={current} busy={busy} start={start} open={open} startComputer={startComputer}
+              startKnowledge={() => startKnowledge("local")}
+              startModel={startModel}
               remove={id => {
                 if (current?.id === id) open()
                 setHistory(list => list.filter(t => t.id !== id))
@@ -141,7 +170,8 @@ export function ChatApp() {
           </aside>
         </>}
         <main>
-          <TopBar title={computer ? "Computer Use" : current?.test?.title ?? "自由对话"} model={model} busy={busy} config={config}
+          <TopBar title={computer ? "Computer Use" : knowledge ? "知识库" : model3d ? "3D 建模" : current?.test?.title ?? "自由对话"} model={model} busy={busy} config={config}
+            knowledge={knowledge}
             toggle={() => setSidebar(!sidebar)} setModel={setModel} start={() => start()}
             details={() => setPanel("details")} settings={settings} />
           {failed && <div className="notice"><CircleAlert size={16} />无法加载用例。请检查本机服务。
@@ -155,17 +185,22 @@ export function ChatApp() {
               <Preview test={preview} prompts={prompts} edit={setPrompts} offline={model === "offline"}
                 settings={settings} submit={() => send()} running={pending} cancel={cancel} /> :
               !runs.length && !pending ?
-                computer ? <ComputerIntro select={setInput} demo={() => send(false, true)} ready={!!config} /> :
+                computer ? <ComputerIntro select={setInput} demo={() => send(false, computerDemo)} ready={!!config} /> :
+                knowledge ? <KnowledgeIntro source={knowledge} config={config} select={setInput} offline={model === "offline"} /> :
+                model3d ? <ModelIntro ready={!!config} offline={model === "offline"} demo={name => send(false, name)} edit={editSpec} /> :
                 <Welcome cases={config?.cases ?? []} select={start} /> :
                 <div className="transcript">
                   {runs.map((r, i) => <Exchange key={i} run={r} busy={false}
+                    editSpec={!busy && model3d ? editSpec : undefined}
                     retry={!busy && i === runs.length - 1 && !(i === 0 && current?.test) ? () => send(true) : undefined} />)}
                   {pending && <Exchange run={pending} busy />}
                 </div>
             }
           </div>
           {!preview && <Composer model={model} config={config} input={input} setInput={setInput}
-            computer={computer} startComputer={startComputer} leaveComputer={() => start()}
+            computer={computer} startComputer={startComputer} leaveTool={() => start()}
+            knowledge={knowledge} startKnowledge={startKnowledge}
+            model3d={model3d} startModel={startModel}
             send={() => send()} cancel={cancel} settings={settings} custom={!!instructions} busy={busy}
             retry={current?.test ? () => {
               start(current.test)

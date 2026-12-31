@@ -31,7 +31,7 @@ func prepareWeb(ctx context.Context, out io.Writer) (fs.FS, error) {
 	for _, args := range [][]string{{"install", "--frozen-lockfile"}, {"build"}} {
 		cmd := exec.CommandContext(ctx, "pnpm", args...)
 		cmd.Dir, cmd.Stdout, cmd.Stderr = webDir, out, out
-		cmd.Env = append(cmd.Environ(), "APP_KEY=", "app_key=", "DEEPSEEK_API_KEY=")
+		cmd.Env = append(cmd.Environ(), "APP_KEY=", "app_key=", "DEEPSEEK_API_KEY=", "RAGFLOW_API_KEY=", "RAGFLOW_BASE_URL=", "RAGFLOW_DATASET_IDS=", "RAGFLOW_DOCUMENT_IDS=")
 		if err := cmd.Run(); err != nil {
 			return nil, fmt.Errorf("对话页构建失败，请检查 Node.js 和 pnpm 安装及网络连接：%w", err)
 		}
@@ -43,6 +43,10 @@ func prepareWeb(ctx context.Context, out io.Writer) (fs.FS, error) {
 }
 
 func serveChat(ctx context.Context, op options, port int, out io.Writer) error {
+	api, err := chatAPI(op)
+	if err != nil {
+		return err
+	}
 	client, err := prepareWeb(ctx, out)
 	if err != nil {
 		return err
@@ -53,7 +57,7 @@ func serveChat(ctx context.Context, op options, port int, out io.Writer) error {
 		return fmt.Errorf("无法监听 %s，可用 -port 更换端口：%w", addr, err)
 	}
 	srv := &http.Server{
-		Handler:           chatHandler(client, chatAPI(op), port),
+		Handler:           chatHandler(client, api, port),
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

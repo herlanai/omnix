@@ -11,6 +11,7 @@ import (
 	"github.com/herlanai/omnix/pkg/agent"
 	"github.com/herlanai/omnix/pkg/brand"
 	"github.com/herlanai/omnix/pkg/compaction"
+	"github.com/herlanai/omnix/pkg/harness"
 	"github.com/herlanai/omnix/pkg/llm"
 	"github.com/herlanai/omnix/pkg/session"
 	"github.com/herlanai/omnix/pkg/tools"
@@ -35,6 +36,7 @@ type reporter struct{}
 func (reporter) Name() string { return "reporter" }
 func (reporter) Chat(_ context.Context, r llm.ChatRequest, cb func(llm.StreamChunk)) (llm.Usage, error) {
 	var facts []string
+	var passed int
 	for _, m := range r.Messages {
 		for _, block := range m.Content {
 			if result := block.ToolResult; result != nil {
@@ -42,10 +44,19 @@ func (reporter) Chat(_ context.Context, r llm.ChatRequest, cb func(llm.StreamChu
 					return llm.Usage{}, fmt.Errorf("status lookup failed: %s", result.Content)
 				}
 				facts = append(facts, result.ToolUseID+" "+result.Content)
+				if result.Content == "passed" {
+					passed++
+				}
 			}
 		}
 	}
-	cb(llm.StreamChunk{Kind: llm.ChunkText, Text: strings.Join(facts, ", ")})
+	answer := strings.Join(facts, ", ")
+	// A follow-up ends in a user question. Count the previous tool results
+	// from the request history without running status again.
+	if last := r.Messages[len(r.Messages)-1].Content; last[0].Kind == llm.BlockText {
+		answer = fmt.Sprintf("%d of %d checks passed", passed, len(facts))
+	}
+	cb(llm.StreamChunk{Kind: llm.ChunkText, Text: answer})
 	return llm.Usage{}, nil
 }
 
@@ -80,26 +91,18 @@ func main() {
 		}
 		return agent.EnterPreStep(input...), nil
 	})
-	if err := a.Run("Check the build and tests."); err != nil {
-		log.Fatal(err)
-	}
-	if err := a.WhenIdle(context.Background()); err != nil {
-		log.Fatal(err)
-	}
-	for _, ev := range history.Events() {
-		switch d := ev.Data.(type) {
-		case session.AgentRequestData:
-			fmt.Println("provider", d.Provider)
-		case session.LLMRetryData:
-			fmt.Println("retry", d.Attempt)
-		case session.AssistantMessageData:
-			if d.Content != "" {
-				fmt.Println(d.Content)
-			}
-		case session.AgentErrorData:
-			log.Fatal(d.Message)
-		case session.TurnEndData:
-			fmt.Println("turn", d.Reason)
+	h := harness.New(a)
+	for _, prompt := range []string{"Check the build and tests.", "How many of those checks passed?"} {
+		result, err := h.Run(context.Background(), prompt)
+		if err != nil {
+			log.Fatal(err)
 		}
+		for _, ev := range result.Events {
+			if request, ok := ev.Data.(session.AgentRequestData); ok {
+				fmt.Println("provider", request.Provider)
+			}
+		}
+		fmt.Println(result.Answer)
+		fmt.Printf("turn %d %s · steps %d · tool calls %d · retries %d\n", result.Turn, result.Reason, result.Steps, result.ToolCalls, result.Retries)
 	}
 }

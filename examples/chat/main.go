@@ -20,6 +20,7 @@ import (
 	"github.com/herlanai/omnix/pkg/agent"
 	"github.com/herlanai/omnix/pkg/brand"
 	"github.com/herlanai/omnix/pkg/credentials"
+	"github.com/herlanai/omnix/pkg/harness"
 	"github.com/herlanai/omnix/pkg/llm"
 	"github.com/herlanai/omnix/pkg/llm/provider_deepseek"
 	"github.com/herlanai/omnix/pkg/session"
@@ -160,13 +161,14 @@ func continueChat(ctx context.Context, provider llm.LLMAdapter, initial llm.Chat
 	sys := sysprompt.New()
 	sys.Register("chat", sysprompt.SectionOrderPersona, initial.System)
 	sys.Register("clock", sysprompt.SectionOrderPolicy,
-		"回答依赖当前时间或日期的问题时，重新调用 get_current_time。按用户指定的地区选择时区，避免把宿主机时区当作用户所在地。")
+		"回答依赖当前时间或日期的问题时，重新调用 get_current_time。追问明确引用先前读数时，基于该读数回答。按用户指定的地区选择时区，避免把宿主机时区当作用户所在地。")
 	pipeline := tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
 	a := agent.NewAgent(id, log, sys, pipeline, streamingAdapter{provider, out, initial.Temperature}, agent.AgentOptions{
 		Model: initial.Model, MaxTokens: initial.MaxTokens, MaxSteps: 5, MaxToolCallsPerStep: 8,
+		MaxHistoryTurns: 12, MaxToolCallsPerTurn: 12, MaxConsecutiveToolFailures: 2, DefaultTimeout: 30 * time.Second,
 	})
 	defer a.Dispose()
-	a.SetRunContext(ctx, 30*time.Second)
+	chat := harness.New(a)
 
 	reader := bufio.NewReader(in)
 	for {
@@ -182,23 +184,13 @@ func continueChat(ctx context.Context, provider llm.LLMAdapter, initial llm.Chat
 		if line == "" || strings.EqualFold(line, "exit") {
 			return nil
 		}
-		start := log.LastSeq()
-		if err := a.Run(line); err != nil {
-			return err
-		}
-		if err := a.WhenIdle(ctx); err != nil {
-			return err
-		}
+		result, err := chat.Run(ctx, line)
 		fmt.Fprintln(out)
-		for _, event := range log.EventsAfter(start) {
-			switch d := event.Data.(type) {
-			case session.AgentErrorData:
-				return fmt.Errorf("chat: %s", d.Message)
-			case session.TurnEndData:
-				if d.Reason != session.ReasonFinished {
-					return fmt.Errorf("chat ended: %s", d.Reason)
-				}
-			}
+		if err != nil {
+			return err
+		}
+		if u := result.Usage; u.PromptTokens > 0 || u.CompletionTokens > 0 {
+			fmt.Fprintf(out, "本轮工具调用 %d 次，输入 %d tokens，输出 %d tokens。\n", result.ToolCalls, u.PromptTokens, u.CompletionTokens)
 		}
 	}
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { messages, replies, runAgent } from "../src/lib/chat.ts"
+import { exportModel, messages, replies, runAgent } from "../src/lib/chat.ts"
 
 const initial = {
   model: "deepseek-flash", prompts: ["问题"], answers: [], tools: [],
@@ -86,4 +86,134 @@ test("restore only the last successful board in the same mode and never post scr
   assert.equal(run.screens[0].image, "local-frame")
   assert.equal(run.answers[0], "已查看清单")
   assert.equal(run.result.status, "pass")
+})
+
+test("knowledge search uses the selected source and local questions stay out of live requests", async t => {
+  const sources = [{ ref: "K1", title: "报销指南", preview: "需要凭证", score: 0.87, truncated: true }]
+  const fetch = mockEvents(t, [
+    { type: "text", text: "参见 [K1]" },
+    { type: "done", requests: 0, inputTokens: 0, outputTokens: 0, sources },
+  ])
+  const signal = new AbortController().signal
+  const body = () => JSON.parse(fetch.mock.calls.at(-1).arguments[1].body)
+  const previous = [
+    { ...initial, knowledge: "local", answers: ["本地回复"], sources },
+    { ...initial, knowledge: "ragflow", answers: ["远程回复"], sources },
+    { ...initial, knowledge: "local", model: "offline", answers: ["离线检索"] },
+    { ...initial, answers: ["普通对话"] },
+    { ...initial, screens: [], answers: ["浏览器记录"] },
+  ]
+  for (const knowledge of ["local", "ragflow"]) {
+    let run
+    await runAgent(undefined, previous, { ...initial, knowledge, model: "offline" }, "隐私", signal, r => run = r)
+    assert.deepEqual(body(), { knowledge, messages: [{ role: "user", content: "问题" }], model: "", mode: "offline", instructions: "" })
+    assert.equal(run.knowledge, knowledge)
+    assert.deepEqual(run.sources, sources)
+    assert.equal(run.answers[0], "参见 [K1]")
+    await runAgent(undefined, previous, { ...initial, knowledge }, "简洁", signal, () => {})
+    assert.deepEqual(body(), {
+      knowledge, mode: "live", model: initial.model, instructions: "简洁",
+      messages: [
+        { role: "user", content: "问题" },
+        { role: "assistant", content: knowledge === "local" ? "本地回复" : "远程回复" },
+        { role: "user", content: "问题" },
+      ],
+    })
+  }
+  await runAgent(undefined, previous, initial, "", signal, () => {})
+  assert.deepEqual(body().messages.map(m => m.content), ["问题", "普通对话", "问题"])
+})
+
+test("knowledge cannot share a request with a browser or evaluation case", async t => {
+  const fetch = mockEvents(t, [])
+  const run = { ...initial, knowledge: "local" }
+  const signal = new AbortController().signal
+  await assert.rejects(runAgent(undefined, [], { ...run, screens: [] }, "", signal, () => {}), /独立对话/)
+  await assert.rejects(runAgent({ id: "case" }, [], run, "", signal, () => {}), /独立对话/)
+  assert.equal(fetch.mock.callCount(), 0)
+})
+
+test("3D previews and parameter history stay local when switching models", async t => {
+  const spec = { parts: [{ kind: "sphere", radius: 12 }] }
+  const artifact = { preview: "large-image", spec, report: { size_mm: [24, 24, 24], closed: true } }
+  const fetch = mockEvents(t, [
+    { type: "text", text: "检查通过" },
+    { type: "done", requests: 0, inputTokens: 0, outputTokens: 0, artifact },
+  ])
+  const offline = { ...initial, model: "offline", model3d: true, prompts: [JSON.stringify(spec)] }
+  const signal = new AbortController().signal
+  let history
+  await runAgent(undefined, [], offline, "私人信息", signal, r => history = r)
+  assert.deepEqual(history.artifact, artifact)
+  assert.deepEqual(JSON.parse(fetch.mock.calls[0].arguments[1].body), {
+    model3d: true, mode: "offline", model: "", instructions: "", messages: [{ role: "user", content: JSON.stringify(spec) }],
+  })
+  const live = { ...initial, model3d: true, prompts: ["做一个圆筒"] }
+  await runAgent(undefined, [history, { ...initial, answers: ["普通对话"] }], live, "", signal, () => {})
+  assert.deepEqual(JSON.parse(fetch.mock.calls[1].arguments[1].body), {
+    model3d: true, mode: "live", model: initial.model, instructions: "", messages: [{ role: "user", content: "做一个圆筒" }],
+  })
+  for (const extra of [{ screens: [] }, { knowledge: "local" }, { prompts: [JSON.stringify(spec)] }]) {
+    await assert.rejects(runAgent(undefined, [], { ...live, ...extra }, "", signal, () => {}), /独立对话|JSON/)
+  }
+  assert.equal(fetch.mock.callCount(), 2)
+})
+
+test("model export posts only the requested format and spec, JSON downloads locally", async t => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => new Response("mesh"))
+  const spec = { parts: [{ kind: "cylinder", height: 50, radius: 12 }] }
+  assert.deepEqual(JSON.parse(await (await exportModel(spec, "json")).text()), spec)
+  assert.equal(fetch.mock.callCount(), 0)
+  const { signal } = new AbortController()
+  for (const format of ["glb", "stl", "obj"]) {
+    const file = await exportModel(spec, format, signal)
+    assert.equal(await file.text(), "mesh")
+    const [url, req] = fetch.mock.calls.at(-1).arguments
+    assert.equal(url, "/api/model/export")
+    assert.equal(req.signal, signal)
+    assert.equal(req.headers["X-OmniX"], "chat")
+    assert.deepEqual(JSON.parse(req.body), { format, spec })
+  }
+  fetch.mock.mockImplementation(async () => Response.json({ text: "模型无效" }, { status: 400 }))
+  await assert.rejects(exportModel(spec, "obj"), /模型无效/)
+})
+
+test("continue from the last compatible live reply and retain its message history on retry", async t => {
+  const fetch = mockEvents(t, [
+    { type: "text", text: "已完成" },
+    { type: "done", requests: 1, inputTokens: 25, outputTokens: 2, continuation: "first-run" },
+  ])
+  const signal = new AbortController().signal
+  for (const run of [initial, { ...initial, model3d: true }]) {
+    let previous
+    await runAgent(undefined, [], run, "", signal, r => previous = r)
+    assert.equal(previous.continuation, "first-run")
+    const failed = { ...previous, error: "已停止", continuation: "failed-run" }
+    for (const history of [[previous], [previous, failed]]) {
+      await runAgent(undefined, history, { ...run, prompts: ["继续"] }, "", signal, () => {})
+      const req = JSON.parse(fetch.mock.calls.at(-1).arguments[1].body)
+      assert.equal(req.previous, "first-run")
+      assert.deepEqual(req.messages.map(m => m.content), ["问题", "已完成", "继续"])
+    }
+  }
+})
+
+test("never cross a model, source, tool, case or offline boundary with a continuation", async t => {
+  const fetch = mockEvents(t, [{ type: "done", requests: 1, inputTokens: 1, outputTokens: 1 }])
+  const last = { ...initial, answers: ["回复"], continuation: "old-run" }
+  async function request(history, next, testCase) {
+    await runAgent(testCase, history, next, "", new AbortController().signal, () => {})
+    const req = JSON.parse(fetch.mock.calls.at(-1).arguments[1].body)
+    assert.equal(Object.hasOwn(req, "previous"), false)
+  }
+  for (const change of [
+    { model: "offline" }, { model: "deepseek-v4-pro" }, { knowledge: "local" },
+    { model3d: true }, { screens: [] }, { continuation: undefined }, { result: { status: "pass" } },
+  ]) {
+    await request([last, { ...last, ...change }], initial)
+  }
+  await request([{ ...last, knowledge: "local" }], { ...initial, knowledge: "ragflow" })
+  await request([last], { ...initial, model3d: true })
+  await request([last], { ...initial, model: "offline" })
+  await request([last], initial, { id: "case" })
 })

@@ -10,6 +10,8 @@ import { Button } from "./ui/button"
 import { Textarea } from "./ui/textarea"
 import { Mark } from "./brand"
 import { ScreenReplay } from "./computer"
+import { KnowledgeSources } from "./knowledge"
+import { ModelPreview } from "./model3d"
 
 interface PreviewProps {
   test: TestCase
@@ -105,7 +107,9 @@ export function Score({ run }: { run: Run }) {
   )
 }
 
-export function Exchange({ run, busy, retry }: { run: Run; busy: boolean; retry?: () => void }) {
+export function Exchange({ run, busy, retry, editSpec }: {
+  run: Run; busy: boolean; retry?: () => void; editSpec?: (spec: object) => void
+}) {
   return (
     <article className="exchange">
       {run.prompts.map((prompt, i) => {
@@ -115,12 +119,14 @@ export function Exchange({ run, busy, retry }: { run: Run; busy: boolean; retry?
         if (i > run.answers.length) return null
         return (
           <div key={i}>
-            <div className="user-text">{prompt.length > 750
+            <div className="user-text">{run.model3d && prompt.startsWith("{") ?
+              <details><summary>自定义建模参数 · JSON</summary>{prompt}</details> : prompt.length > 750
               ? <details><summary>{prompt.slice(0, 80)}… 展开全文</summary>{prompt}</details> : prompt}</div>
             <div className="assistant">
               <div className="agent"><Mark />OmniX <span>{modelName(run.model)}</span></div>
               {run.screens && <ScreenReplay screens={run.screens} busy={busy} />}
-              {run.screens && tools.length > 0 ? <details className="computer-log">
+              {run.model3d && run.artifact && <ModelPreview artifact={run.artifact} edit={editSpec} />}
+              {(run.screens || run.knowledge || run.model3d) && tools.length > 0 ? <details className="tool-log">
                 <summary>工具调用记录 · {tools.length} 次</summary>{traces}
               </details> : traces}
               {answers.map((answer, j) => <div key={j}>
@@ -133,8 +139,10 @@ export function Exchange({ run, busy, retry }: { run: Run; busy: boolean; retry?
                 </div>
                 {!busy && answer && <div className="copy-row"><CopyAnswer text={answer} /></div>}
               </div>)}
+              {run.knowledge && run.sources && <KnowledgeSources sources={run.sources} />}
               {busy && <div className="thinking"><LoaderCircle size={14} className="animate-spin" />
-                {answers.length ? "正在生成" : run.screens?.length === 0 ? "正在启动隔离浏览器" : "正在思考"}</div>}
+                {answers.length ? "正在生成" : run.model3d ? "正在生成模型和预览" : run.knowledge ? "正在检索知识库" :
+                  run.screens?.length === 0 ? "正在启动隔离浏览器" : "正在思考"}</div>}
             </div>
           </div>
         )

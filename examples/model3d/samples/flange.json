@@ -1,0 +1,14 @@
+{
+  "resolution": 112,
+  "parts": [
+    {"kind": "cylinder", "radius": 44, "height": 9, "color": "#397884"},
+    {"kind": "cylinder", "radius": 22, "height": 7, "position": [0, 5, 0], "op": "union", "color": "#6F9BA2"},
+    {"kind": "cylinder", "radius": 17, "height": 6, "position": [0, 10, 0], "op": "union", "color": "#6F9BA2"},
+
+    {"kind": "cylinder", "radius": 10, "height": 36, "op": "subtract"},
+    {"kind": "cylinder", "radius": 13, "height": 7, "position": [0, 14, 0], "op": "subtract"},
+
+    {"kind": "cylinder", "radius": 4.4, "height": 18, "position": [0, 0, 32], "repeat": {"count": 6, "around": "y"}, "op": "subtract"},
+    {"kind": "cylinder", "radius": 7, "height": 6, "position": [0, 4.7, 32], "repeat": {"count": 6, "around": "y"}, "op": "subtract"}
+  ]
+}

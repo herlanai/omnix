@@ -21,8 +21,8 @@ export function ComputerIntro({ select, demo, ready }: {
   ready: boolean
 }) {
   return (
-    <div className="computer-intro">
-      <span className="computer-icon"><MonitorPlay size={30} /></span>
+    <div className="tool-intro">
+      <span className="tool-icon"><MonitorPlay size={30} /></span>
       <h1>让 OmniX 操作电脑</h1>
       <p>在独立的 Chrome 窗口中操作待办清单，回放每一步。<br />
         仅限测试页面，无法访问你的桌面或其他网站。</p>

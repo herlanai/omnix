@@ -21,9 +21,10 @@ type scenario struct {
 }
 
 type fixture struct {
-	Pipeline *tools.Pipeline
-	System   string
-	Close    func()
+	DeferredTools []string
+	Pipeline      *tools.Pipeline
+	System        string
+	Close         func()
 	// Run overrides the normal one-agent loop for scheduler tasks.
 	Run func(ctx context.Context, adapter llm.LLMAdapter, model string, prompts []string) (observation, error)
 }

@@ -85,6 +85,8 @@ type requestHistory struct {
 	series          uint64
 	maxResultRunes  int
 	maxHistoryRunes int
+	maxTurns        int
+	turnEnds        []uint64
 	messages        []llm.Message
 	window          resultWindow
 	tokens          int
@@ -141,12 +143,28 @@ func (h *requestHistory) update(log *session.SessionLog) {
 	delta, series := currentSeries(delta)
 	if series != 0 {
 		h.series = series
+		h.turnEnds = nil
 		h.messages = nil
 		h.window = resultWindow{}
 		h.tokens = 0
 	}
 	var declared map[string]bool
 	rebuild := false
+	// Advance the private view at a complete turn boundary. Never split a
+	// tool batch, a steering exchange or a before-stop continuation. The
+	// compactor and overflow retry use the same starting sequence.
+	if h.maxTurns > 0 {
+		for _, ev := range delta {
+			if ev.Type == session.EventTurnEnd {
+				h.turnEnds = append(h.turnEnds, ev.Seq)
+			}
+		}
+		if excess := len(h.turnEnds) - h.maxTurns; excess > 0 {
+			h.series = h.turnEnds[excess-1]
+			h.turnEnds = slices.Clone(h.turnEnds[excess:])
+			rebuild = true
+		}
+	}
 	for _, ev := range delta {
 		if ev.SurfaceOp != nil && ev.SurfaceOp.Op == session.SurfaceReplace {
 			rebuild = true
@@ -170,9 +188,11 @@ func (h *requestHistory) update(log *session.SessionLog) {
 		}
 	}
 	if rebuild {
-		if h.seq != 0 && series == 0 {
+		if len(delta) == 0 || delta[0].Seq != h.series+1 {
 			delta = log.EventsAfter(h.series)
-			last = delta[len(delta)-1].Seq
+			if len(delta) > 0 {
+				last = delta[len(delta)-1].Seq
+			}
 		}
 		h.messages = nil
 		h.window = resultWindow{}

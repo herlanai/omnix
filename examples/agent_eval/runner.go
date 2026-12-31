@@ -12,6 +12,7 @@ import (
 
 	"github.com/herlanai/omnix/pkg/agent"
 	"github.com/herlanai/omnix/pkg/brand"
+	"github.com/herlanai/omnix/pkg/harness"
 	"github.com/herlanai/omnix/pkg/llm"
 	"github.com/herlanai/omnix/pkg/session"
 	"github.com/herlanai/omnix/pkg/sysprompt"
@@ -154,38 +155,18 @@ func runAgent(ctx context.Context, adapter llm.LLMAdapter, model string, prompts
 	retry := llm.DefaultRetryConfig()
 	retry.MaxAttempts = 2
 	a := agent.NewAgent(id, log, sys, f.Pipeline, adapter, agent.AgentOptions{
-		Model: model, MaxSteps: 10, MaxToolCallsPerStep: 8, MaxParallelToolCalls: 4,
+		Model: model, MaxSteps: 10, MaxToolCallsPerTurn: 24, MaxToolCallsPerStep: 8, MaxParallelToolCalls: 4,
+		DeferredTools: f.DeferredTools, MaxConsecutiveToolFailures: 3, StopBatchOnDenial: true,
 		MaxToolResultRunes: 8192, MaxToolHistoryRunes: 16384, RecoverContextOverflow: true, Retry: &retry,
 	})
-	a.SetRunContext(ctx, 0)
+	defer a.Dispose()
+	h := harness.New(a)
 	var runErr error
 	for _, prompt := range prompts {
-		if runErr = ctx.Err(); runErr != nil {
-			break
-		}
-		before := log.LastSeq()
-		if runErr = a.Run(prompt); runErr != nil {
-			break
-		}
-		if runErr = a.WhenIdle(ctx); runErr != nil {
-			break
-		}
-		var reason session.TurnEndReason
-		var detail string
-		for _, ev := range log.EventsAfter(before) {
-			switch d := ev.Data.(type) {
-			case session.AgentErrorData:
-				detail = d.Message
-			case session.TurnEndData:
-				reason = d.Reason
-			}
-		}
-		if reason != session.ReasonFinished {
-			runErr = fmt.Errorf("Agent 回合结束于 %s %s", reason, detail)
+		if _, runErr = h.Run(ctx, prompt); runErr != nil {
 			break
 		}
 	}
-	a.Dispose()
 	var o observation
 	o.AddLog(log)
 	return o, runErr

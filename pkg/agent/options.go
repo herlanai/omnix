@@ -30,6 +30,28 @@ type AgentOptions struct {
 	// MaxToolCallsPerStep rejects oversized batches before any tools run.
 	MaxToolCallsPerStep int `json:"maxToolCallsPerStep,omitempty"`
 
+	// MaxToolCallsPerTurn bounds model-issued calls across batches. At the
+	// limit only a final response is allowed. Zero leaves the turn unlimited.
+	MaxToolCallsPerTurn int `json:"maxToolCallsPerTurn,omitempty"`
+
+	// MaxHistoryTurns keeps this many prior turns plus the active turn.
+	// Drops whole turns from requests only. Zero keeps full history.
+	MaxHistoryTurns int `json:"maxHistoryTurns,omitempty"`
+
+	// DeferredTools lists registered tools to expose only after search_tools
+	// discovers them. Discovery is local to a turn and respects step scopes.
+	DeferredTools []string `json:"deferredTools,omitempty"`
+
+	// StopBatchOnDenial skips pending calls in the same model response
+	// after an explicit middleware denial. In-flight tools may still finish.
+	StopBatchOnDenial bool `json:"stopBatchOnDenial,omitempty"`
+
+	// MaxConsecutiveToolFailures counts consecutive steps whose tool calls
+	// all failed. At the limit the model can only summarize, subject to
+	// MaxSteps. A successful call or user steering resets the count.
+	// Zero disables the guard and its repair reminders.
+	MaxConsecutiveToolFailures int `json:"maxConsecutiveToolFailures,omitempty"`
+
 	// MaxToolResultRunes caps each model-facing result. The full log is preserved.
 	MaxToolResultRunes int `json:"maxToolResultRunes,omitempty"`
 

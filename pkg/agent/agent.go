@@ -87,6 +87,7 @@ type Agent struct {
 	compactor *compaction.Compactor
 	// runCtx carries parent cancellation, deadlines, and tracing (H01); the default is Background.
 	runCtx       context.Context
+	onceCtx      context.Context
 	runTimeout   time.Duration
 	activeCancel context.CancelFunc
 	disposed     bool
@@ -118,6 +119,7 @@ func (a *Agent) RegisterProvider(name string, adapter llm.LLMAdapter) {
 func (a *Agent) SelectModel(selection *ModelSelection) { a.selection.Select(selection) }
 
 func (o AgentOptions) clone() AgentOptions {
+	o.DeferredTools = slices.Clone(o.DeferredTools)
 	if o.Retry != nil {
 		cfg := *o.Retry
 		o.Retry = &cfg
@@ -139,7 +141,7 @@ func NewAgent(id brand.SessionID, log *session.SessionLog, sys *sysprompt.Assemb
 		pipeline:  pipeline,
 		adapter:   adapter,
 		options:   opts.clone(),
-		history:   requestHistory{maxResultRunes: opts.MaxToolResultRunes, maxHistoryRunes: opts.MaxToolHistoryRunes},
+		history:   requestHistory{maxResultRunes: opts.MaxToolResultRunes, maxHistoryRunes: opts.MaxToolHistoryRunes, maxTurns: opts.MaxHistoryTurns},
 		providers: make(map[string]llm.LLMAdapter),
 		status:    StatusIdle,
 		idleCh:    make(chan struct{}),
@@ -358,6 +360,7 @@ func (a *Agent) cancelLocked(cause CancelCause, opts CancelOptions) {
 		a.activeCancel()
 	}
 	if !opts.KeepInbox {
+		a.onceCtx = nil
 		a.inbox.Clear(a.log)
 		a.wakeStep = false
 	}
@@ -383,13 +386,8 @@ func (a *Agent) loop() {
 		if timeout <= 0 {
 			timeout = a.options.DefaultTimeout
 		}
-		var ctx context.Context
-		var cancel context.CancelFunc
-		if timeout > 0 {
-			ctx, cancel = context.WithTimeout(a.runContext(), timeout)
-		} else {
-			ctx, cancel = context.WithCancel(a.runContext())
-		}
+		ctx, cancel := turnContext(a.runContext(), a.onceCtx, timeout)
+		a.onceCtx = nil
 		a.activeCancel = cancel
 		input := a.claimLocked(session.InboxNextTurn, turn)
 		stop := a.stop
@@ -410,6 +408,7 @@ func (a *Agent) loop() {
 		_, _ = a.log.Append(session.TurnEndData{Turn: turn, Reason: reason})
 	}
 	a.status = StatusIdle
+	a.onceCtx = nil
 	_, _ = a.log.Append(session.AgentStatusData{Status: string(StatusIdle)})
 	close(a.idleCh)
 }
@@ -432,6 +431,11 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage, s
 	}()
 	var feedback string
 	var continuations int
+	var state turnTools
+	discovery, err := newDiscovery(a.pipeline, a.options.DeferredTools)
+	if err != nil {
+		return "", err
+	}
 	for step := uint64(1); ; step++ {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -444,6 +448,9 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage, s
 			}
 			input = a.claimLocked(session.InboxNextStep, turn)
 			a.mu.Unlock()
+			if len(input) != 0 {
+				state.failures = failureGuard{}
+			}
 			// Keep feedback local to this turn. Cancellation, refusal or a
 			// step limit must never queue it for an unrelated follow-up.
 			if feedback != "" {
@@ -466,9 +473,18 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage, s
 				return "", fmt.Errorf("agent: invalid pre-step decision %q", decision.Kind)
 			}
 			for _, name := range decision.AllowedTools {
+				if name == SearchToolsName && discovery != nil {
+					continue
+				}
 				if a.pipeline == nil || a.pipeline.Lookup(name) == nil {
 					_, _ = a.log.Append(session.AgentPreStepData{Blocked: true})
 					return "", fmt.Errorf("agent: unregistered tool %q in step allowlist", name)
+				}
+			}
+			if decision.StartsRequestSeries {
+				discovery, err = newDiscovery(a.pipeline, a.options.DeferredTools)
+				if err != nil {
+					return "", err
 				}
 			}
 			_, _ = a.log.Append(session.AgentPreStepData{
@@ -493,7 +509,7 @@ func (a *Agent) runTurn(ctx context.Context, turn uint64, input []UserMessage, s
 		if _, err := a.log.Append(session.StepStartData{Turn: turn, Step: step}); err != nil {
 			return "", err
 		}
-		outcome, err := a.runStep(stepCtx, route, adapter)
+		outcome, err := a.runStep(stepCtx, route, adapter, discovery, &state)
 		_, endErr := a.log.Append(session.StepEndData{Turn: turn, Step: step})
 		if err != nil {
 			return "", err
@@ -554,8 +570,13 @@ type stepOutcome struct {
 	answer      string
 }
 
+type turnTools struct {
+	failures failureGuard
+	calls    int
+}
+
 // runStep uses one captured provider and request for the full retry series.
-func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.LLMAdapter) (stepOutcome, error) {
+func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.LLMAdapter, discovery *discovery, state *turnTools) (stepOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return stepOutcome{}, err
 	}
@@ -567,9 +588,20 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	if a.sys != nil {
 		system = a.sys.Assemble()
 	}
+	turnLimit := a.options.MaxToolCallsPerTurn
+	atLimit := turnLimit > 0 && state.calls >= turnLimit
+	if atLimit {
+		system += "\n\nThe tool budget is exhausted. Give the best supported final answer, noting any incomplete work. Do not call tools."
+	} else if hint := state.failures.feedback(); hint != "" {
+		system += "\n\n" + hint
+	}
+	if state.failures.exhausted() || atLimit {
+		ctx = tools.WithAllowedTools(ctx, []string{})
+	}
+	ctx, search := discovery.step(ctx)
 	ro, ok := adapter.(llm.ReadOnlyAdapter)
 	share := ok && ro.ReadOnlyRequests()
-	schemas, err := a.stepSchemas(ctx, share)
+	schemas, err := a.requestSchemas(ctx, share, search)
 	if err != nil {
 		return stepOutcome{}, err
 	}
@@ -580,7 +612,7 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	var calls []*llm.ToolCall
 	oversized := false
 	var text, reasoning strings.Builder
-	usage, err := a.chat(ctx, adapter, req, func(chunk llm.StreamChunk) {
+	usage, err := a.chat(ctx, adapter, req, search, func(chunk llm.StreamChunk) {
 		switch chunk.Kind {
 		case llm.ChunkText:
 			text.WriteString(chunk.Text)
@@ -589,6 +621,10 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 			reasoning.WriteString(chunk.Reasoning)
 			_, _ = a.log.Append(session.AssistantReasoningData{Text: chunk.Reasoning})
 		case llm.ChunkToolCall:
+			if turnLimit > 0 && len(calls) >= turnLimit-state.calls {
+				oversized = true
+				return
+			}
 			if limit := a.options.MaxToolCallsPerStep; limit > 0 && len(calls) >= limit {
 				oversized = true
 				return
@@ -615,6 +651,12 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	var ids []string
 	if err == nil && oversized {
 		err = fmt.Errorf("agent: tool call limit exceeded (%d)", a.options.MaxToolCallsPerStep)
+		if turnLimit > 0 && len(calls) >= turnLimit-state.calls {
+			err = fmt.Errorf("agent: turn tool call limit exceeded (%d)", turnLimit)
+		}
+	}
+	if err == nil && len(calls) > 0 && state.failures.exhausted() {
+		err = errors.New("agent: tool call after consecutive tool failure limit")
 	}
 	if err == nil && len(calls) > 0 {
 		batch, ids, err = a.prepareCalls(calls)
@@ -630,7 +672,46 @@ func (a *Agent) runStep(ctx context.Context, route ModelSelection, adapter llm.L
 	if len(batch) == 0 {
 		return stepOutcome{answer: text.String()}, nil
 	}
-	return stepOutcome{calledTools: true}, a.executeBatch(ctx, batch)
+	if search != nil {
+		for i := range batch {
+			if batch[i].data.Tool == SearchToolsName {
+				batch[i].resolved, batch[i].tool = true, search
+			}
+		}
+	}
+	if err := a.executeBatch(ctx, batch); err != nil {
+		return stepOutcome{}, err
+	}
+	discovery.observe(batch)
+	state.calls += len(batch)
+	state.failures.observe(batch, a.options.MaxConsecutiveToolFailures)
+	return stepOutcome{calledTools: true}, nil
+}
+
+func (a *Agent) requestSchemas(ctx context.Context, share bool, search *tools.Tool) ([]llm.ToolSchema, error) {
+	schemas, err := a.stepSchemas(ctx, share)
+	if err != nil || search == nil {
+		return schemas, err
+	}
+	schema, err := describeTool(search)
+	if err != nil {
+		return nil, err
+	}
+	return append(slices.Clip(schemas), schema), nil
+}
+
+func describeTool(tool *tools.Tool) (llm.ToolSchema, error) {
+	params := map[string]any{"type": "object", "properties": map[string]any{}}
+	if tool.Schema != nil {
+		data, err := json.Marshal(tool.Schema)
+		if err != nil {
+			return llm.ToolSchema{}, fmt.Errorf("agent: tool %q schema: %w", tool.Name, err)
+		}
+		if err := json.Unmarshal(data, &params); err != nil {
+			return llm.ToolSchema{}, err
+		}
+	}
+	return llm.ToolSchema{Name: tool.Name, Description: tool.Description, Parameters: params}, nil
 }
 
 // Cache only the complete registry. Never mutate a previously shared slice.
@@ -652,17 +733,11 @@ func (a *Agent) stepSchemas(ctx context.Context, share bool) ([]llm.ToolSchema, 
 		if scoped && !tools.ToolAllowed(ctx, tool.Name) {
 			continue
 		}
-		params := map[string]any{"type": "object", "properties": map[string]any{}}
-		if tool.Schema != nil {
-			data, err := json.Marshal(tool.Schema)
-			if err != nil {
-				return nil, fmt.Errorf("agent: tool %q schema: %w", tool.Name, err)
-			}
-			if err := json.Unmarshal(data, &params); err != nil {
-				return nil, err
-			}
+		schema, err := describeTool(tool)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, llm.ToolSchema{Name: tool.Name, Description: tool.Description, Parameters: params})
+		out = append(out, schema)
 	}
 	if share && !scoped {
 		a.schemaVersion = a.pipeline.ToolVersion()

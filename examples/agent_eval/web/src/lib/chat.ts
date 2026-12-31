@@ -10,7 +10,19 @@ export interface TestCase {
 export interface Config {
   configured: boolean
   model: string
+  ragflow: boolean
+  localDocs: boolean
   cases: TestCase[]
+}
+
+export type Knowledge = "local" | "ragflow"
+
+export interface Source {
+  ref: string
+  title: string
+  preview: string
+  score: number
+  truncated: boolean
 }
 
 export interface Trace {
@@ -37,6 +49,38 @@ export interface Screen {
   tasks: { title: string; done: boolean }[]
 }
 
+export interface ModelArtifact {
+  preview: string
+  spec: object
+  report: {
+    size_mm: [number, number, number]
+    triangles: number
+    volume_mm3: number
+    shells: number
+    closed: boolean
+    cell_mm?: number
+  }
+}
+
+export type ModelFormat = "glb" | "stl" | "obj" | "json"
+
+export async function exportModel(spec: object, format: ModelFormat, signal?: AbortSignal) {
+  if (format === "json") return new Blob([JSON.stringify(spec, null, 2)], { type: "application/json" })
+  const response = await fetch("/api/model/export", {
+    method: "POST",
+    signal,
+    headers: { "Content-Type": "application/json", "X-OmniX": "chat" },
+    body: JSON.stringify({ format, spec }),
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    throw new Error(error?.text || "导出失败，请检查模型参数")
+  }
+  const file = await response.blob()
+  if (!file.size) throw new Error("模型文件为空，请重试")
+  return file
+}
+
 export interface Run {
   model: string
   prompts: string[]
@@ -50,6 +94,11 @@ export interface Run {
   modified?: boolean
   result?: Result
   screens?: Screen[]
+  knowledge?: Knowledge
+  sources?: Source[]
+  model3d?: true
+  artifact?: ModelArtifact
+  continuation?: string
 }
 
 export interface Thread {
@@ -57,6 +106,8 @@ export interface Thread {
   title: string
   test?: TestCase
   computer?: boolean
+  knowledge?: Knowledge
+  model3d?: true
   runs: Run[]
 }
 
@@ -94,19 +145,33 @@ type StreamEvent =
   | ({ type: "screen" } & Screen)
   | { type: "progress"; requests: number }
   | { type: "error"; text: string }
-  | { type: "done"; requests: number; inputTokens: number; outputTokens: number; modified?: boolean; result?: Result }
+  | { type: "done"; requests: number; inputTokens: number; outputTokens: number; modified?: boolean; result?: Result;
+      sources?: Source[]; artifact?: ModelArtifact; continuation?: string }
 
 export async function runAgent(
   test: TestCase | undefined, previous: Run[], initial: Run, instructions: string,
   signal: AbortSignal, update: (run: Run) => void,
 ) {
-  const { model, prompts } = initial
+  const { model, prompts, knowledge, model3d } = initial
   const offline = model === "offline"
-  // Offline tasks, like offline conversation history, stay on the local machine.
-  const context = initial.screens ? previous.filter(r => (r.model === "offline") === offline) : previous
-  const board = context.slice().reverse().find(r => !r.error && r.screens?.length)?.screens?.at(-1)
+  if (model3d && (knowledge || initial.screens || test)) throw new Error("3D 建模需在独立对话中使用")
+  if (model3d && !offline && /^\s*(?:\{|\[)/.test(prompts[0])) throw new Error("请切换到离线演示后提交 JSON 参数")
+  if (knowledge && (initial.screens || test)) throw new Error("知识库需在独立对话中使用")
+  // Keep source boundaries even if an old thread is opened in a different mode.
+  // References and retrieved passages belong only to the run that issued them.
+  const sameMode = (r: Run) => r.knowledge === knowledge && r.model3d === model3d &&
+    !!r.screens === !!initial.screens && (r.model === "offline") === offline
+  const context = previous.filter(sameMode)
+  const recent = previous.slice().reverse()
+  const board = initial.screens && recent.find(r => sameMode(r) && !r.error && r.screens?.length)?.screens?.at(-1)
   const computer = initial.screens ? { tasks: board?.tasks } : undefined
-  const payload = test ? { caseId: test.id, prompts } : { messages: messages(offline ? [] : context, prompts[0]), computer }
+  // Look at the last completed exchange before testing compatibility. An
+  // intervening answer from another model invalidates earlier continuations.
+  const last = recent.find(r => !r.error && !r.result?.error)
+  const token = !offline && last && !last.result && sameMode(last) && last.model === model ? last.continuation : undefined
+  const payload = test ? { caseId: test.id, prompts } : {
+    messages: messages(offline ? [] : context, prompts[0]), computer, knowledge, model3d, previous: token,
+  }
   const response = await fetch(test ? "/api/eval" : "/api/chat", {
     method: "POST", signal,
     headers: { "Content-Type": "application/json", "X-OmniX": "chat" },
@@ -144,8 +209,8 @@ export async function runAgent(
         case "error":
           throw new Error(event.text)
         case "done": {
-          const { requests, inputTokens, outputTokens, result, modified } = event
-          update({ ...run, requests, inputTokens, outputTokens, result, modified,
+          const { requests, inputTokens, outputTokens, result, modified, sources, artifact, continuation } = event
+          update({ ...run, requests, inputTokens, outputTokens, result, modified, sources, artifact, continuation,
             answers: result?.answers ?? run.answers, tools: result?.trace ?? run.tools })
           return
         }

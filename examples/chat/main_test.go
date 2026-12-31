@@ -55,7 +55,7 @@ func (c *clockChat) Chat(ctx context.Context, req llm.ChatRequest, emit func(llm
 	default:
 		return llm.Usage{}, fmt.Errorf("unexpected request %d", c.calls)
 	}
-	return llm.Usage{}, nil
+	return llm.Usage{PromptTokens: 20, CompletionTokens: 4}, nil
 }
 
 func TestContinueChatWithClock(t *testing.T) {
@@ -73,5 +73,10 @@ func TestContinueChatWithClock(t *testing.T) {
 	}
 	if adapter.calls != 3 || !strings.Contains(out.String(), adapter.answer) || !strings.Contains(out.String(), "UTC") {
 		t.Fatalf("calls=%d output=%q", adapter.calls, out.String())
+	}
+	for _, want := range []string{"工具调用 1 次，输入 40 tokens，输出 8 tokens", "工具调用 0 次，输入 20 tokens，输出 4 tokens"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("missing turn totals %q in %q", want, out.String())
+		}
 	}
 }

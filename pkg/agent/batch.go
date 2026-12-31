@@ -18,6 +18,7 @@ type invocation struct {
 	input    map[string]any
 	tool     *tools.Tool
 	resolved bool
+	denied   bool
 	result   session.ToolResultData
 }
 
@@ -45,11 +46,22 @@ func (a *Agent) prepareCalls(calls []*llm.ToolCall) ([]invocation, []string, err
 // only the pipeline bodies in one contiguous safe group may overlap.
 func (a *Agent) executeBatch(ctx context.Context, batch []invocation) error {
 	limit := max(1, a.options.MaxParallelToolCalls)
+	var denied atomic.Bool
+	run := func(c *invocation) {
+		if denied.Load() {
+			c.result = session.ToolResultData{CallID: c.data.CallID, IsError: true, Output: "Skipped after a policy denial in this batch. Do not retry without authorization."}
+			return
+		}
+		a.invoke(ctx, c)
+		if a.options.StopBatchOnDenial && c.denied {
+			denied.Store(true)
+		}
+	}
 	for start := 0; start < len(batch); {
 		end := start
 		for end < len(batch) {
 			c := &batch[end]
-			if !c.resolved && ctx.Err() == nil && a.pipeline != nil && tools.ToolAllowed(ctx, c.data.Tool) {
+			if !c.resolved && !denied.Load() && ctx.Err() == nil && a.pipeline != nil && tools.ToolAllowed(ctx, c.data.Tool) {
 				c.resolved = true
 				c.tool = a.findTool(c.data.Tool)
 			}
@@ -71,7 +83,7 @@ func (a *Agent) executeBatch(ctx context.Context, batch []invocation) error {
 			}
 		}
 		if len(group) == 1 {
-			a.invoke(ctx, &group[0])
+			run(&group[0])
 		} else {
 			var next atomic.Int64
 			var wg sync.WaitGroup
@@ -82,7 +94,7 @@ func (a *Agent) executeBatch(ctx context.Context, batch []invocation) error {
 						if i >= len(group) {
 							return
 						}
-						a.invoke(ctx, &group[i])
+						run(&group[i])
 					}
 				})
 			}
@@ -118,6 +130,7 @@ func (a *Agent) invoke(ctx context.Context, c *invocation) {
 	}
 	req := &tools.ToolCallRequest{CallID: c.data.CallID, Tool: c.data.Tool, Input: c.input}
 	res := a.pipeline.Run(WithInitiator(ctx, a.ID, "executeTool"), req, c.tool)
+	c.denied = res.IsError && res.ErrorCode == tools.DeniedCode
 	c.result.IsError = res.IsError
 	switch {
 	case res.IsError && res.Error != "":

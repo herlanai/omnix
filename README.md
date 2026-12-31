@@ -26,7 +26,7 @@ go run ./examples/agent_loop
 go run ./examples/tutorial
 ```
 
-These examples run without a model API key. `agent_loop` uses a scripted adapter and the built-in [current time tool](docs/en/tools.md#get-the-current-time). Try `go run ./examples/agent_loop -timezone Asia/Shanghai` to read the clock in a specific time zone. The tutorial covers sessions and projections. Its goal-tool section currently prints `GOAL_NOT_FOUND` because no goal has been created.
+Both examples run without a model API key. Try `go run ./examples/agent_loop -timezone Asia/Shanghai`. The first turn calls the [clock](docs/en/tools.md#get-the-current-time). The second reuses that reading to calculate the time 90 minutes later. Add `-single` for the first turn's event trace. The tutorial covers sessions and projections. Its goal-tool section currently prints `GOAL_NOT_FOUND` because no goal has been created.
 
 To add omnix to an existing Go module:
 
@@ -70,9 +70,9 @@ user: Hello, omnix!
 
 ### Run an agent
 
-The [agent-loop example](examples/agent_loop/main.go) shows the complete wiring: a `SessionLog`, system prompt, tool `Pipeline`, and `llm.LLMAdapter` passed to `agent.NewAgent`.
+The [agent-loop example](examples/agent_loop/main.go) passes a `SessionLog`, system prompt, tool `Pipeline`, and `llm.LLMAdapter` to `agent.NewAgent`. For a [multi-turn conversation](docs/en/agent-runtime.md), create `chat := harness.New(a)` once and reuse `chat.Run(ctx, prompt)`. Each call waits for one turn and returns its answer, tool counts, usage and events. The caller owns `a.Dispose()`.
 
-The execution lifecycle is asynchronous:
+For direct control of asynchronous execution, use the Agent methods below.
 
 1. Configure the adapter, tools, and middleware before starting the agent.
 2. Set the execution context with `SetRunContext`.
@@ -102,9 +102,11 @@ Two agents read client and server code in parallel. The host verifies their cita
 
 ### Evaluate agent behavior
 
-For an interactive test, run `go run ./examples/agent_eval -chat` and open [the local chat page](http://127.0.0.1:7820/). Ask a question or run any of the 21 cases to inspect tool calls and grading checks. The first build uses Node.js 24 and pnpm 10. Select the offline demo to try it without API charges.
+Run `go run ./examples/agent_eval -chat` and open [Agent Lab](http://127.0.0.1:7820/). Ask a follow-up or run one of **27 cases** to inspect tool calls and grading checks. The first build uses Node.js 24 and pnpm 10. Select the offline demo to try it without model charges.
 
-Built-in [Computer Use](docs/en/computer-use.md) supports an isolated browser and a selected macOS window. With Google Chrome or Playwright Chromium installed, open the [browser exercise](http://127.0.0.1:7820/?tool=computer_use) and select **离线试跑** to review actions and screenshots. For macOS, run `go run ./examples/computer_use` to check permissions first.
+- [Knowledge search](http://127.0.0.1:7820/?tool=knowledge) starts with local sample documents. Expand a reference to check the passage. The [retrieval guide](docs/en/knowledge.md) covers local files and RAGFlow. Selecting RAGFlow sends queries to that server even in offline mode.
+- [3D modeling](http://127.0.0.1:7820/?tool=model3d) lets you build a rocket, vase or flange locally, inspect the mesh, edit the parameters and download GLB, STL, OBJ or JSON. See the [modeling guide](docs/en/model3d.md).
+- [Computer Use](http://127.0.0.1:7820/?tool=computer_use) runs in isolated Chrome or Playwright Chromium. Select **离线试跑** to review actions and screenshots. For a [native macOS window](docs/en/computer-use.md), first run `go run ./examples/computer_use` to check permissions.
 
 For a batch run, list the cases and check the suite offline.
 
@@ -153,11 +155,13 @@ A turn can contain several model/tool steps. Events preserve what happened, proj
 
 | Area | Packages | Purpose |
 | --- | --- | --- |
-| Runtime | [`agent`](pkg/agent), [`session`](pkg/session), [`eventbus`](pkg/eventbus) | Execution lifecycle, event history, projections, notifications |
+| Runtime | [`agent`](pkg/agent), [`harness`](pkg/harness), [`session`](pkg/session), [`eventbus`](pkg/eventbus) | Multi-turn execution, event history, projections, notifications |
 | Coding | [`coding`](pkg/coding) | Coding tasks, declaration lookup, batch edits, version checks and test feedback |
 | Model access | [`llm`](pkg/llm), [`provider_deepseek`](pkg/llm/provider_deepseek) | Adapter contract, streaming, usage, failure classification |
 | Tools | [`tools`](pkg/tools), [`approval`](pkg/approval), [`sandbox`](pkg/sandbox) | Schemas, middleware, access decisions, execution confinement |
 | Computer Use | [`computeruse`](pkg/computeruse), [`browser`](pkg/computeruse/browser) | Screenshots, mouse and keyboard input, and authorization for macOS windows and isolated Chromium |
+| Knowledge | [`knowledge`](pkg/knowledge), [`ragflow`](pkg/knowledge/ragflow) | Local or remote retrieval, paged passages and citations |
+| 3D modeling | [`model3d`](pkg/model3d) | Pure Go mesh construction, inspection, PNG previews and export |
 | Planning | [`goal`](pkg/goal), [`todo`](pkg/todo), [`plan`](pkg/plan), [`skills`](pkg/skills) | Goal state, task lists, plan mode, skill discovery |
 | Storage | [`persistence`](pkg/persistence), [`sqlite`](pkg/persistence/sqlite), [`storage`](pkg/storage) | JSONL, SQLite/FTS5, scoped storage |
 | Composition | [`subagent`](pkg/subagent), [`workflow`](pkg/workflow), [`mcp`](pkg/mcp) | Child-agent interfaces, orchestration, MCP tool bridging |
@@ -172,10 +176,12 @@ Run each command from the repository root.
 | --- | --- |
 | `go run ./examples/tutorial` | Events, projections, and goal-tool validation |
 | `go run ./examples/coding` | [Coding example](examples/coding) with a failing test, a two-file repair and a passing rerun |
-| `go run ./examples/harness` | [Offline example](examples/harness/main.go) with a rate-limit retry, parallel lookups and a model switch |
-| `go run ./examples/agent_loop` | Model requests, tool execution, and turn completion with a scripted adapter |
+| `go run ./examples/harness` | [Two offline turns](examples/harness/main.go) with a rate-limit retry, parallel lookups, a provider switch and a follow-up using prior results |
+| `go run ./examples/agent_loop` | Query the clock and calculate the time 90 minutes later from the same reading |
 | `go run ./examples/agent_eval` | [Agent evaluation](docs/en/agent-eval.md) with HTML and JSON reports. Use `-live` for DeepSeek |
-| `go run ./examples/agent_eval -chat` | [Local chat page](http://127.0.0.1:7820/) for conversations, individual graded cases and Computer Use |
+| `go run ./examples/agent_eval -chat` | [Agent Lab](http://127.0.0.1:7820/) for conversations, individual cases and interactive tool demos |
+| `go run ./examples/knowledge -full` | [Search sample documents](docs/en/knowledge.md) and read matching passages in full |
+| `go run ./examples/model3d` | [Generate a rocket](docs/en/model3d.md) in a temporary directory. Use `-sample flange` for a part with holes |
 | `go run ./examples/computer_use` | [Check Mac permissions](docs/en/computer-use.md). Add `-test-textedit` for a local Unicode typing trial in a blank document |
 | `go run ./examples/usage` | SDK components and JSONL persistence |
 | `go run ./examples/todo` | Todo writes and derived state |
@@ -251,6 +257,9 @@ Start with the [English guides](docs/en/README.md) or [简体中文文档](docs/
 
 - [Runtime architecture](docs/en/architecture.md)
 - [Running an agent](docs/en/agent.md)
+- [Multi-turn conversations and tool limits](docs/en/agent-runtime.md)
+- [Knowledge retrieval and citations](docs/en/knowledge.md)
+- [3D modeling](docs/en/model3d.md)
 - [Tools and execution policy](docs/en/tools.md)
 - [Persisting sessions](docs/en/persistence.md)
 - [Usage and performance](docs/en/observability.md)

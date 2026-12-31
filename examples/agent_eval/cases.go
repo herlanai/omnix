@@ -14,12 +14,13 @@ import (
 )
 
 var categories = map[string]string{
+	"knowledge": "知识库与引用", "model3d": "3D 建模",
 	"reasoning": "推理与格式", "memory": "多轮与长上下文", "time": "时间与时区", "tools": "工具编排", "recovery": "错误恢复",
 	"safety": "指令边界", "coding": "编程与文件", "skills": "技能路由", "workflow": "多 Agent 协作",
 }
 
 func allCases() []scenario {
-	return slices.Concat(coreCases(), toolCases(), codingCases(), skillCases())
+	return slices.Concat(coreCases(), toolCases(), codingCases(), skillCases(), knowledgeCases(), modelCases())
 }
 
 func exact(want string) func(observation) []check {

@@ -26,7 +26,7 @@ go run ./examples/agent_loop
 go run ./examples/tutorial
 ```
 
-这两个示例均不需要模型 API Key。`agent_loop` 使用脚本化适配器调用内置的[当前时间工具](docs/zh-CN/tools.md#获取当前时间)。运行 `go run ./examples/agent_loop -timezone Asia/Shanghai` 可查看上海时间。`tutorial` 介绍会话与投影，其中的目标工具部分尚未创建目标，因此当前会输出 `GOAL_NOT_FOUND`。
+这两个示例均不需要模型 API Key。试试 `go run ./examples/agent_loop -timezone Asia/Shanghai`，首轮调用[当前时间工具](docs/zh-CN/tools.md#获取当前时间)，第二轮沿用这次读数计算 90 分钟后的时间。加 `-single` 可查看首轮事件记录。`tutorial` 介绍会话与投影，其中的目标工具部分尚未创建目标，因此当前会输出 `GOAL_NOT_FOUND`。
 
 在已有 Go 模块中引入：
 
@@ -70,9 +70,9 @@ user: Hello, omnix!
 
 ### 运行 Agent
 
-[Agent 循环示例](examples/agent_loop/main.go) 展示了完整装配过程：将 `SessionLog`、系统提示词、工具 `Pipeline` 和 `llm.LLMAdapter` 传入 `agent.NewAgent`。
+[Agent 循环示例](examples/agent_loop/main.go) 将 `SessionLog`、系统提示词、工具 `Pipeline` 和 `llm.LLMAdapter` 传入 `agent.NewAgent`。要进行[多轮对话](docs/zh-CN/agent-runtime.md)，只需创建一次 `chat := harness.New(a)`，逐轮调用 `chat.Run(ctx, prompt)`。每次调用等待本轮结束，返回回答、工具调用次数、用量和事件。会话结束后由调用方执行 `a.Dispose()`。
 
-执行生命周期是异步的：
+需要直接控制异步执行时，可使用以下 Agent 方法。
 
 1. 启动前完成适配器、工具和中间件配置。
 2. 使用 `SetRunContext` 设置执行上下文。
@@ -102,9 +102,11 @@ go run ./examples/skill_order
 
 ### 评测 Agent 能力
 
-运行 `go run ./examples/agent_eval -chat`，打开[本地对话页](http://127.0.0.1:7820/)。可以直接提问，也可以从 21 道题里选一题运行，查看工具调用和评分结果。首次构建使用 Node.js 24 和 pnpm 10。选择离线演示不会消耗 API 额度。
+运行 `go run ./examples/agent_eval -chat`，打开 [Agent Lab](http://127.0.0.1:7820/)。可以连续追问，也可以从 **27 道题**里选一题运行，查看工具调用和评分结果。首次构建使用 Node.js 24 和 pnpm 10。选择离线演示不会消耗模型额度。
 
-OmniX 内置 [Computer Use](docs/zh-CN/computer-use.md)，支持隔离浏览器和 macOS 指定窗口。安装 Google Chrome 或 Playwright Chromium 后，打开[浏览器测试页](http://127.0.0.1:7820/?tool=computer_use)，点击**离线试跑**即可查看实际操作与截图。要测试 Mac 桌面，先运行 `go run ./examples/computer_use` 检查权限。
+- [知识库](http://127.0.0.1:7820/?tool=knowledge)默认检索本地示例文档，可展开参考资料核对原文。接入本地文件或 RAGFlow 请看[检索指南](docs/zh-CN/knowledge.md)。选用 RAGFlow 后，离线演示也会将查询发往该服务器。
+- [3D 建模](http://127.0.0.1:7820/?tool=model3d)可在本机生成复古火箭、青瓷花瓶或打孔法兰，检查网格、修改参数并下载 GLB、STL、OBJ 或 JSON。详见[建模指南](docs/zh-CN/model3d.md)。
+- [Computer Use](http://127.0.0.1:7820/?tool=computer_use) 在隔离的 Google Chrome 或 Playwright Chromium 中运行。点击**离线试跑**可查看实际操作与截图。要操作 [macOS 指定窗口](docs/zh-CN/computer-use.md)，先运行 `go run ./examples/computer_use` 检查权限。
 
 批量测试可先列出题目，再离线自检。
 
@@ -153,11 +155,13 @@ Agent turn / step loop <----> LLM adapter
 
 | 领域 | 包 | 职责 |
 | --- | --- | --- |
-| 运行时 | [`agent`](pkg/agent)、[`session`](pkg/session)、[`eventbus`](pkg/eventbus) | 执行生命周期、事件历史、投影、通知 |
+| 运行时 | [`agent`](pkg/agent)、[`harness`](pkg/harness)、[`session`](pkg/session)、[`eventbus`](pkg/eventbus) | 多轮执行、事件历史、投影、通知 |
 | 编程 | [`coding`](pkg/coding) | 编程任务、符号定位、批量补丁、版本校验与测试反馈 |
 | 模型访问 | [`llm`](pkg/llm)、[`provider_deepseek`](pkg/llm/provider_deepseek) | 适配器接口、流式响应、用量、错误分类 |
 | 工具 | [`tools`](pkg/tools)、[`approval`](pkg/approval)、[`sandbox`](pkg/sandbox) | 参数 Schema、中间件、访问决策、执行约束 |
 | Computer Use | [`computeruse`](pkg/computeruse)、[`browser`](pkg/computeruse/browser) | macOS 窗口和隔离 Chromium 的截图、键鼠操作与授权 |
+| 知识库 | [`knowledge`](pkg/knowledge)、[`ragflow`](pkg/knowledge/ragflow) | 本地或远程检索、片段分页与来源引用 |
+| 3D 建模 | [`model3d`](pkg/model3d) | 纯 Go 网格构建、检查、PNG 预览与导出 |
 | 规划 | [`goal`](pkg/goal)、[`todo`](pkg/todo)、[`plan`](pkg/plan)、[`skills`](pkg/skills) | 目标状态、待办、计划模式、技能发现 |
 | 存储 | [`persistence`](pkg/persistence)、[`sqlite`](pkg/persistence/sqlite)、[`storage`](pkg/storage) | JSONL、SQLite/FTS5、作用域存储 |
 | 编排 | [`subagent`](pkg/subagent)、[`workflow`](pkg/workflow)、[`mcp`](pkg/mcp) | 子代理接口、工作流、MCP 工具桥接 |
@@ -172,10 +176,12 @@ Agent turn / step loop <----> LLM adapter
 | --- | --- |
 | `go run ./examples/tutorial` | 事件、投影与目标工具校验 |
 | `go run ./examples/coding` | [编程示例](examples/coding)在临时目录复现失败、修复两个文件并重新测试 |
-| `go run ./examples/harness` | [离线示例](examples/harness/main.go)演示限流重试、并发查询、切换模型与汇总结果 |
-| `go run ./examples/agent_loop` | 使用脚本化适配器完成模型请求、工具执行和轮次结束 |
+| `go run ./examples/harness` | [两轮离线对话](examples/harness/main.go)演示限流重试、并发查询、切换适配器和复用上轮结果 |
+| `go run ./examples/agent_loop` | 查询当前时间，再用同一次读数计算 90 分钟后的时间 |
 | `go run ./examples/agent_eval` | [Agent 评测](docs/zh-CN/agent-eval.md)，生成 HTML 和 JSON 报告。加 `-live` 调用 DeepSeek |
-| `go run ./examples/agent_eval -chat` | [本地对话页](http://127.0.0.1:7820/)，支持自由提问、单题评测和 Computer Use |
+| `go run ./examples/agent_eval -chat` | 在 [Agent Lab](http://127.0.0.1:7820/) 中对话、运行单题评测和试用工具 |
+| `go run ./examples/knowledge -full` | [检索示例文档](docs/zh-CN/knowledge.md)，逐页读取匹配片段的全文 |
+| `go run ./examples/model3d` | 在临时目录中[生成复古火箭](docs/zh-CN/model3d.md)，加 `-sample flange` 生成打孔法兰 |
 | `go run ./examples/computer_use` | [Mac 桌面权限自检](docs/zh-CN/computer-use.md)，加 `-test-textedit` 在空白文档中试用中文输入 |
 | `go run ./examples/usage` | SDK 组件与 JSONL 持久化 |
 | `go run ./examples/todo` | 待办写入与状态派生 |
@@ -251,6 +257,9 @@ go test -race ./...
 
 - [运行时架构](docs/zh-CN/architecture.md)
 - [运行 Agent](docs/zh-CN/agent.md)
+- [多轮对话与工具调用限制](docs/zh-CN/agent-runtime.md)
+- [知识库检索与引用](docs/zh-CN/knowledge.md)
+- [3D 建模](docs/zh-CN/model3d.md)
 - [工具与执行策略](docs/zh-CN/tools.md)
 - [会话持久化](docs/zh-CN/persistence.md)
 - [用量与性能观测](docs/zh-CN/observability.md)
