@@ -103,3 +103,22 @@ func TestTruncatedStreamRetainsTextWithoutDone(t *testing.T) {
 		t.Fatalf("err=%v chunks=%+v", err, chunks)
 	}
 }
+
+func TestLengthDistinguishesPartialToolCalls(t *testing.T) {
+	for _, tool := range []bool{false, true} {
+		delta := `{"content":"partial"}`
+		if tool {
+			delta = `{"content":"partial","tool_calls":[{"index":0,"id":"a","function":{"name":"write","arguments":"{"}}]}`
+		}
+		stream := fmt.Sprintf(`data: {"choices":[{"delta":%s,"finish_reason":"length"}],"usage":{"completion_tokens":9123}}`+"\n", delta)
+		usage, err := (&DeepSeek{}).readSSE(t.Context(), strings.NewReader(stream), func(c llm.StreamChunk) {
+			if c.Kind != llm.ChunkText {
+				t.Fatal(c.Kind)
+			}
+		})
+		var truncated *OutputTruncatedError
+		if !errors.As(err, &truncated) || truncated.HasToolCalls != tool || usage.CompletionTokens != 9123 {
+			t.Fatal(usage, err)
+		}
+	}
+}

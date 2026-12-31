@@ -47,6 +47,16 @@ const (
 // DefaultBaseURL is the default DeepSeek API endpoint.
 const DefaultBaseURL = "https://api.deepseek.com"
 
+// OutputTruncatedError distinguishes incomplete tool batches (discard and
+// re-plan) from streamed prose (continuable). Never expose partial arguments.
+type OutputTruncatedError struct {
+	HasToolCalls bool
+}
+
+func (*OutputTruncatedError) Error() string {
+	return `deepseek: incomplete response (finish_reason="length")`
+}
+
 // DeepSeek implements the DeepSeek adapter.
 type DeepSeek struct {
 	baseURL   string
@@ -592,6 +602,8 @@ func (d *DeepSeek) readSSE(ctx context.Context, r io.Reader, cb func(llm.StreamC
 				if len(pending) == 0 {
 					return usage, fmt.Errorf("deepseek: missing tool calls")
 				}
+			case "length":
+				return usage, &OutputTruncatedError{HasToolCalls: len(pending) != 0}
 			case "content_filter":
 				return usage, &llm.LlmFailure{Kind: llm.FailResponseRefusal, Message: "deepseek: response filtered"}
 			case "insufficient_system_resource":
