@@ -1,0 +1,847 @@
+{
+  "delay_ms": 0,
+  "go": "go1.26.2",
+  "platform": "darwin/arm64",
+  "samples": [
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6545,
+      "rss_bytes": 16023552,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 146333,
+      "rss_bytes": 131104768,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 146463,
+      "rss_bytes": 134070272,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7339,
+      "rss_bytes": 15663104,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6806,
+      "rss_bytes": 15663104,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 142880,
+      "rss_bytes": 130301952,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 141282,
+      "rss_bytes": 130629632,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6861,
+      "rss_bytes": 15974400,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 5842,
+      "rss_bytes": 16105472,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 137813,
+      "rss_bytes": 131186688,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 137785,
+      "rss_bytes": 132038656,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7213,
+      "rss_bytes": 15908864,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6425,
+      "rss_bytes": 16220160,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 138913,
+      "rss_bytes": 131055616,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 138997,
+      "rss_bytes": 130940928,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7006,
+      "rss_bytes": 16056320,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6564,
+      "rss_bytes": 15695872,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 144513,
+      "rss_bytes": 130727936,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 139494,
+      "rss_bytes": 131301376,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6859,
+      "rss_bytes": 16039936,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6359,
+      "rss_bytes": 16023552,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 153265,
+      "rss_bytes": 130957312,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 250910,
+      "rss_bytes": 130842624,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7361,
+      "rss_bytes": 15908864,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6697,
+      "rss_bytes": 15892480,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 142080,
+      "rss_bytes": 133644288,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 139811,
+      "rss_bytes": 130514944,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7375,
+      "rss_bytes": 15974400,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6570,
+      "rss_bytes": 15777792,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 141024,
+      "rss_bytes": 131465216,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 140828,
+      "rss_bytes": 130613248,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6966,
+      "rss_bytes": 16252928,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6506,
+      "rss_bytes": 16105472,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 137274,
+      "rss_bytes": 130662400,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 140150,
+      "rss_bytes": 131481600,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7308,
+      "rss_bytes": 16072704,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6480,
+      "rss_bytes": 15892480,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 138366,
+      "rss_bytes": 131072000,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 139503,
+      "rss_bytes": 130334720,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7335,
+      "rss_bytes": 15958016,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6705,
+      "rss_bytes": 16105472,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 138159,
+      "rss_bytes": 131186688,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 142632,
+      "rss_bytes": 134316032,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7442,
+      "rss_bytes": 16252928,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6129,
+      "rss_bytes": 16089088,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 138031,
+      "rss_bytes": 131186688,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 141962,
+      "rss_bytes": 130678784,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7231,
+      "rss_bytes": 16220160,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6581,
+      "rss_bytes": 15843328,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 139188,
+      "rss_bytes": 132874240,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 140655,
+      "rss_bytes": 132907008,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7037,
+      "rss_bytes": 15810560,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 6624,
+      "rss_bytes": 15843328,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 140794,
+      "rss_bytes": 130007040,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 137390,
+      "rss_bytes": 130629632,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7391,
+      "rss_bytes": 15941632,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7028,
+      "rss_bytes": 15826944,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 137784,
+      "rss_bytes": 129482752,
+      "requests": 1
+    },
+    {
+      "cli": "pi",
+      "task": "text",
+      "us": 142950,
+      "rss_bytes": 130351104,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "text",
+      "us": 7175,
+      "rss_bytes": 16515072,
+      "requests": 1
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6954,
+      "rss_bytes": 16252928,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 144165,
+      "rss_bytes": 131858432,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 148479,
+      "rss_bytes": 130482176,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7661,
+      "rss_bytes": 16285696,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6226,
+      "rss_bytes": 15958016,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145364,
+      "rss_bytes": 131121152,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 149009,
+      "rss_bytes": 131186688,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7805,
+      "rss_bytes": 16384000,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7371,
+      "rss_bytes": 16531456,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 148141,
+      "rss_bytes": 131612672,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145317,
+      "rss_bytes": 131039232,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 8342,
+      "rss_bytes": 16269312,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7717,
+      "rss_bytes": 16220160,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 143993,
+      "rss_bytes": 131252224,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 148111,
+      "rss_bytes": 134447104,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7853,
+      "rss_bytes": 16367616,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6901,
+      "rss_bytes": 16580608,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 143789,
+      "rss_bytes": 131284992,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 146821,
+      "rss_bytes": 131645440,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7870,
+      "rss_bytes": 16187392,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6747,
+      "rss_bytes": 16482304,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145068,
+      "rss_bytes": 131792896,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145980,
+      "rss_bytes": 131547136,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7586,
+      "rss_bytes": 16465920,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6405,
+      "rss_bytes": 16285696,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145092,
+      "rss_bytes": 131563520,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 150046,
+      "rss_bytes": 133611520,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7774,
+      "rss_bytes": 16416768,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7121,
+      "rss_bytes": 16384000,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 147477,
+      "rss_bytes": 131481600,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 146101,
+      "rss_bytes": 131104768,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7652,
+      "rss_bytes": 16285696,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6742,
+      "rss_bytes": 15974400,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145084,
+      "rss_bytes": 131842048,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 144434,
+      "rss_bytes": 131694592,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7664,
+      "rss_bytes": 16465920,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6385,
+      "rss_bytes": 16252928,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 143704,
+      "rss_bytes": 131022848,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 146198,
+      "rss_bytes": 131710976,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7125,
+      "rss_bytes": 16384000,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6980,
+      "rss_bytes": 16203776,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145622,
+      "rss_bytes": 131923968,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 147998,
+      "rss_bytes": 131317760,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7440,
+      "rss_bytes": 16416768,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6943,
+      "rss_bytes": 16842752,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 150982,
+      "rss_bytes": 134053888,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 146248,
+      "rss_bytes": 131104768,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 8028,
+      "rss_bytes": 16203776,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7385,
+      "rss_bytes": 16203776,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 147019,
+      "rss_bytes": 131252224,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145184,
+      "rss_bytes": 131022848,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7846,
+      "rss_bytes": 16072704,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7139,
+      "rss_bytes": 16171008,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145084,
+      "rss_bytes": 131219456,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 146223,
+      "rss_bytes": 134266880,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7741,
+      "rss_bytes": 16334848,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 6459,
+      "rss_bytes": 16416768,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 141532,
+      "rss_bytes": 131186688,
+      "requests": 2
+    },
+    {
+      "cli": "pi",
+      "task": "read",
+      "us": 145930,
+      "rss_bytes": 131416064,
+      "requests": 2
+    },
+    {
+      "cli": "omnix",
+      "task": "read",
+      "us": 7726,
+      "rss_bytes": 16531456,
+      "requests": 2
+    }
+  ]
+}

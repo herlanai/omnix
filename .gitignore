@@ -1,47 +1,22 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-
-# Test binary, built with `go test -c`
+# Local configuration, credentials and generated files
+.env
+.env.*
+!.env.example
+.DS_Store
+/.omnix/
+/bin/
+/out/
+/agent-eval-results/
+/examples/agent_eval/config.local.json
 *.test
-
-# Code coverage profiles and other test artifacts
-*.out
-coverage.*
 *.coverprofile
-profile.cov
+*.prof
+*.out
 
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
+# Local workspaces
 go.work
 go.work.sum
 
-# env file
-.env
-
-# Editor/IDE
-# .idea/
-# .vscode/
-
-# Track source documentation.
-# Ignore only generated reports and local conversation history:
-#   - docs/*.html: generated HTML reports
-#   - docs/trace.md: locally maintained conversation and development history
-# Keep documentation visible even when global ignore rules exclude docs.
+# The research catalog is an input to the offline demo.
 !/docs/
 !/docs/**
-docs/*.html
-docs/trace.md
-trace.md
-
-# Local OmniX evaluation credentials and generated reports
-/examples/agent_eval/config.local.json
-/agent-eval-results/

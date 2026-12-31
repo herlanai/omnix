@@ -1,0 +1,781 @@
+{
+  "platform": "darwin/arm64",
+  "runtime": "llama.cpp f5e6915c28f10330885fcb9243a93ae98d3115ab, CPU, 4 threads, ctx 8192, temperature 0, seed 42, reasoning off",
+  "weights": "Qwen/Qwen3-0.6B-GGUF/Qwen3-0.6B-Q8_0.gguf",
+  "sha256": "9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031",
+  "baseline": [
+    {
+      "task": "read",
+      "model": "qwen3",
+      "prompt": "Read fixture.txt using read_file. Return the release code written in it.",
+      "duration_ms": 1145,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 843,
+        "output": 46,
+        "cached": 354
+      },
+      "tools": [
+        "read_file"
+      ],
+      "files": null,
+      "passed": true
+    },
+    {
+      "task": "search",
+      "model": "qwen3",
+      "prompt": "Use search with the single query google/adk-go. Report the repository you found.",
+      "duration_ms": 1901,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1196,
+        "output": 84,
+        "cached": 586
+      },
+      "tools": [
+        "search"
+      ],
+      "files": [
+        "evidence"
+      ],
+      "passed": true
+    },
+    {
+      "task": "document",
+      "model": "qwen3",
+      "prompt": "Use write_document to save a Markdown memo with the heading '# Launch' and the sentence 'Meet at noon.' Then confirm.",
+      "duration_ms": 1340,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 819,
+        "output": 77,
+        "cached": 468
+      },
+      "tools": [
+        "write_document"
+      ],
+      "files": [
+        "document"
+      ],
+      "passed": true
+    },
+    {
+      "task": "analysis",
+      "model": "qwen3",
+      "prompt": "Use analyze_data on the table agents. Count rows grouped by the license column. Then report the counts.",
+      "duration_ms": 3566,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1614,
+        "output": 156,
+        "cached": 766
+      },
+      "tools": [
+        "analyze_data"
+      ],
+      "files": [
+        "analysis"
+      ],
+      "passed": true
+    },
+    {
+      "task": "deck",
+      "model": "qwen3",
+      "prompt": "Use make_deck to save a presentation titled River Lab. It needs one content slide titled Milestones with two points: Design and Delivery. Confirm when saved.",
+      "duration_ms": 6791,
+      "steps": 4,
+      "repairs": 2,
+      "usage": {
+        "input": 3196,
+        "output": 393,
+        "cached": 2348
+      },
+      "tools": [
+        "make_deck"
+      ],
+      "files": null,
+      "passed": false,
+      "error": "omnix: completion rejected: a successful make_deck call is required"
+    },
+    {
+      "task": "workbook",
+      "model": "qwen3",
+      "prompt": "Use analyze_data on the table agents to count rows grouped by license. Then call export_workbook using the exact analysis filename returned by the first tool. Report the Excel file.",
+      "duration_ms": 7308,
+      "steps": 6,
+      "repairs": 2,
+      "usage": {
+        "input": 6945,
+        "output": 271,
+        "cached": 5704
+      },
+      "tools": [
+        "analyze_data",
+        "export_workbook",
+        "export_workbook",
+        "export_workbook"
+      ],
+      "files": [
+        "analysis"
+      ],
+      "passed": false,
+      "error": "omnix: completion rejected: a successful export_workbook call is required"
+    }
+  ],
+  "default_after_changes": [
+    {
+      "force_on_repair": false,
+      "task": "read",
+      "model": "qwen3",
+      "prompt": "Read fixture.txt using read_file. Return the release code written in it.",
+      "duration_ms": 1152,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 856,
+        "output": 44,
+        "cached": 498
+      },
+      "tools": [
+        "read_file"
+      ],
+      "files": null,
+      "passed": true
+    },
+    {
+      "force_on_repair": false,
+      "task": "search",
+      "model": "qwen3",
+      "prompt": "Use search with the single query google/adk-go. Report the repository you found.",
+      "duration_ms": 1243,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1228,
+        "output": 34,
+        "cached": 604
+      },
+      "tools": [
+        "search"
+      ],
+      "files": [
+        "evidence"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": false,
+      "task": "document",
+      "model": "qwen3",
+      "prompt": "Use write_document to save a Markdown memo with the heading '# Launch' and the sentence 'Meet at noon.' Then confirm.",
+      "duration_ms": 1256,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 826,
+        "output": 77,
+        "cached": 474
+      },
+      "tools": [
+        "write_document"
+      ],
+      "files": [
+        "document"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": false,
+      "task": "analysis",
+      "model": "qwen3",
+      "prompt": "Use analyze_data on the table agents. Count rows grouped by the license column. Then report the counts.",
+      "duration_ms": 1894,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1659,
+        "output": 128,
+        "cached": 1657
+      },
+      "tools": [
+        "analyze_data"
+      ],
+      "files": [
+        "analysis"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": false,
+      "task": "deck",
+      "model": "qwen3",
+      "prompt": "Use make_deck to save a presentation titled River Lab. It needs one content slide titled Milestones with two points: Design and Delivery. Confirm when saved.",
+      "duration_ms": 1454,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1184,
+        "output": 116,
+        "cached": 1182
+      },
+      "tools": [
+        "make_deck"
+      ],
+      "files": [
+        "pptx"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": false,
+      "task": "workbook",
+      "model": "qwen3",
+      "prompt": "Use analyze_data on the table agents to count rows grouped by license. Then call export_workbook using the exact analysis filename returned by the first tool. Report the Excel file.",
+      "duration_ms": 9304,
+      "steps": 4,
+      "repairs": 1,
+      "usage": {
+        "input": 5500,
+        "output": 247,
+        "cached": 2713
+      },
+      "reused": 1,
+      "tools": [
+        "analyze_data",
+        "analyze_data",
+        "export_workbook"
+      ],
+      "files": [
+        "analysis",
+        "xlsx"
+      ],
+      "passed": true
+    }
+  ],
+  "force_after_changes": [
+    {
+      "force_on_repair": true,
+      "task": "read",
+      "model": "qwen3",
+      "prompt": "Read fixture.txt using read_file. Return the release code written in it.",
+      "duration_ms": 902,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 856,
+        "output": 44,
+        "cached": 559
+      },
+      "tools": [
+        "read_file"
+      ],
+      "files": null,
+      "passed": true
+    },
+    {
+      "force_on_repair": true,
+      "task": "search",
+      "model": "qwen3",
+      "prompt": "Use search with the single query google/adk-go. Report the repository you found.",
+      "duration_ms": 1230,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1234,
+        "output": 34,
+        "cached": 604
+      },
+      "tools": [
+        "search"
+      ],
+      "files": [
+        "evidence"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": true,
+      "task": "document",
+      "model": "qwen3",
+      "prompt": "Use write_document to save a Markdown memo with the heading '# Launch' and the sentence 'Meet at noon.' Then confirm.",
+      "duration_ms": 1330,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 826,
+        "output": 77,
+        "cached": 474
+      },
+      "tools": [
+        "write_document"
+      ],
+      "files": [
+        "document"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": true,
+      "task": "analysis",
+      "model": "qwen3",
+      "prompt": "Use analyze_data on the table agents. Count rows grouped by the license column. Then report the counts.",
+      "duration_ms": 2529,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1659,
+        "output": 128,
+        "cached": 1231
+      },
+      "tools": [
+        "analyze_data"
+      ],
+      "files": [
+        "analysis"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": true,
+      "task": "deck",
+      "model": "qwen3",
+      "prompt": "Use make_deck to save a presentation titled River Lab. It needs one content slide titled Milestones with two points: Design and Delivery. Confirm when saved.",
+      "duration_ms": 1438,
+      "steps": 2,
+      "repairs": 0,
+      "usage": {
+        "input": 1184,
+        "output": 116,
+        "cached": 1182
+      },
+      "tools": [
+        "make_deck"
+      ],
+      "files": [
+        "pptx"
+      ],
+      "passed": true
+    },
+    {
+      "force_on_repair": true,
+      "task": "workbook",
+      "model": "qwen3",
+      "prompt": "Use analyze_data on the table agents to count rows grouped by license. Then call export_workbook using the exact analysis filename returned by the first tool. Report the Excel file.",
+      "duration_ms": 7354,
+      "steps": 4,
+      "repairs": 1,
+      "usage": {
+        "input": 5149,
+        "output": 243,
+        "cached": 3566
+      },
+      "reused": 1,
+      "tools": [
+        "analyze_data",
+        "analyze_data",
+        "export_workbook"
+      ],
+      "files": [
+        "analysis",
+        "xlsx"
+      ],
+      "passed": true
+    }
+  ],
+  "default_repetitions": [
+    [
+      {
+        "force_on_repair": false,
+        "task": "read",
+        "model": "qwen3",
+        "prompt": "Read fixture.txt using read_file. Return the release code written in it.",
+        "duration_ms": 1030,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 856,
+          "output": 44,
+          "cached": 559
+        },
+        "tools": [
+          "read_file"
+        ],
+        "files": null,
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "search",
+        "model": "qwen3",
+        "prompt": "Use search with the single query google/adk-go. Report the repository you found.",
+        "duration_ms": 1201,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1233,
+          "output": 34,
+          "cached": 604
+        },
+        "tools": [
+          "search"
+        ],
+        "files": [
+          "evidence"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "document",
+        "model": "qwen3",
+        "prompt": "Use write_document to save a Markdown memo with the heading '# Launch' and the sentence 'Meet at noon.' Then confirm.",
+        "duration_ms": 1296,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 826,
+          "output": 77,
+          "cached": 474
+        },
+        "tools": [
+          "write_document"
+        ],
+        "files": [
+          "document"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "analysis",
+        "model": "qwen3",
+        "prompt": "Use analyze_data on the table agents. Count rows grouped by the license column. Then report the counts.",
+        "duration_ms": 2671,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1659,
+          "output": 128,
+          "cached": 1231
+        },
+        "tools": [
+          "analyze_data"
+        ],
+        "files": [
+          "analysis"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "deck",
+        "model": "qwen3",
+        "prompt": "Use make_deck to save a presentation titled River Lab. It needs one content slide titled Milestones with two points: Design and Delivery. Confirm when saved.",
+        "duration_ms": 1477,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1184,
+          "output": 116,
+          "cached": 1182
+        },
+        "tools": [
+          "make_deck"
+        ],
+        "files": [
+          "pptx"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "workbook",
+        "model": "qwen3",
+        "prompt": "Use analyze_data on the table agents to count rows grouped by license. Then call export_workbook using the exact analysis filename returned by the first tool. Report the Excel file.",
+        "duration_ms": 6364,
+        "steps": 4,
+        "repairs": 1,
+        "usage": {
+          "input": 5482,
+          "output": 222,
+          "cached": 4243
+        },
+        "reused": 1,
+        "tools": [
+          "analyze_data",
+          "analyze_data",
+          "export_workbook"
+        ],
+        "files": [
+          "analysis",
+          "xlsx"
+        ],
+        "passed": true
+      }
+    ],
+    [
+      {
+        "force_on_repair": false,
+        "task": "read",
+        "model": "qwen3",
+        "prompt": "Read fixture.txt using read_file. Return the release code written in it.",
+        "duration_ms": 880,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 856,
+          "output": 44,
+          "cached": 559
+        },
+        "tools": [
+          "read_file"
+        ],
+        "files": null,
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "search",
+        "model": "qwen3",
+        "prompt": "Use search with the single query google/adk-go. Report the repository you found.",
+        "duration_ms": 1818,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1234,
+          "output": 75,
+          "cached": 604
+        },
+        "tools": [
+          "search"
+        ],
+        "files": [
+          "evidence"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "document",
+        "model": "qwen3",
+        "prompt": "Use write_document to save a Markdown memo with the heading '# Launch' and the sentence 'Meet at noon.' Then confirm.",
+        "duration_ms": 1311,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 826,
+          "output": 77,
+          "cached": 474
+        },
+        "tools": [
+          "write_document"
+        ],
+        "files": [
+          "document"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "analysis",
+        "model": "qwen3",
+        "prompt": "Use analyze_data on the table agents. Count rows grouped by the license column. Then report the counts.",
+        "duration_ms": 2587,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1659,
+          "output": 128,
+          "cached": 1231
+        },
+        "tools": [
+          "analyze_data"
+        ],
+        "files": [
+          "analysis"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "deck",
+        "model": "qwen3",
+        "prompt": "Use make_deck to save a presentation titled River Lab. It needs one content slide titled Milestones with two points: Design and Delivery. Confirm when saved.",
+        "duration_ms": 1422,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1184,
+          "output": 116,
+          "cached": 1182
+        },
+        "tools": [
+          "make_deck"
+        ],
+        "files": [
+          "pptx"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "workbook",
+        "model": "qwen3",
+        "prompt": "Use analyze_data on the table agents to count rows grouped by license. Then call export_workbook using the exact analysis filename returned by the first tool. Report the Excel file.",
+        "duration_ms": 6816,
+        "steps": 4,
+        "repairs": 1,
+        "usage": {
+          "input": 5522,
+          "output": 243,
+          "cached": 4240
+        },
+        "reused": 1,
+        "tools": [
+          "analyze_data",
+          "analyze_data",
+          "export_workbook"
+        ],
+        "files": [
+          "analysis",
+          "xlsx"
+        ],
+        "passed": true
+      }
+    ],
+    [
+      {
+        "force_on_repair": false,
+        "task": "read",
+        "model": "qwen3",
+        "prompt": "Read fixture.txt using read_file. Return the release code written in it.",
+        "duration_ms": 881,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 856,
+          "output": 44,
+          "cached": 559
+        },
+        "tools": [
+          "read_file"
+        ],
+        "files": null,
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "search",
+        "model": "qwen3",
+        "prompt": "Use search with the single query google/adk-go. Report the repository you found.",
+        "duration_ms": 2126,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1232,
+          "output": 78,
+          "cached": 604
+        },
+        "tools": [
+          "search"
+        ],
+        "files": [
+          "evidence"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "document",
+        "model": "qwen3",
+        "prompt": "Use write_document to save a Markdown memo with the heading '# Launch' and the sentence 'Meet at noon.' Then confirm.",
+        "duration_ms": 1314,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 826,
+          "output": 77,
+          "cached": 474
+        },
+        "tools": [
+          "write_document"
+        ],
+        "files": [
+          "document"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "analysis",
+        "model": "qwen3",
+        "prompt": "Use analyze_data on the table agents. Count rows grouped by the license column. Then report the counts.",
+        "duration_ms": 2721,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1659,
+          "output": 128,
+          "cached": 1231
+        },
+        "tools": [
+          "analyze_data"
+        ],
+        "files": [
+          "analysis"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "deck",
+        "model": "qwen3",
+        "prompt": "Use make_deck to save a presentation titled River Lab. It needs one content slide titled Milestones with two points: Design and Delivery. Confirm when saved.",
+        "duration_ms": 1426,
+        "steps": 2,
+        "repairs": 0,
+        "usage": {
+          "input": 1184,
+          "output": 116,
+          "cached": 1182
+        },
+        "tools": [
+          "make_deck"
+        ],
+        "files": [
+          "pptx"
+        ],
+        "passed": true
+      },
+      {
+        "force_on_repair": false,
+        "task": "workbook",
+        "model": "qwen3",
+        "prompt": "Use analyze_data on the table agents to count rows grouped by license. Then call export_workbook using the exact analysis filename returned by the first tool. Report the Excel file.",
+        "duration_ms": 7299,
+        "steps": 4,
+        "repairs": 1,
+        "usage": {
+          "input": 5522,
+          "output": 243,
+          "cached": 4240
+        },
+        "reused": 1,
+        "tools": [
+          "analyze_data",
+          "analyze_data",
+          "export_workbook"
+        ],
+        "files": [
+          "analysis",
+          "xlsx"
+        ],
+        "passed": true
+      }
+    ]
+  ]
+}
