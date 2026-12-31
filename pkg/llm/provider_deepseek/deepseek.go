@@ -224,10 +224,22 @@ type streamOptions struct {
 
 type chatMessage struct {
 	Role             string         `json:"role"`
-	Content          string         `json:"content"`
+	Content          any            `json:"content"` // string or multimodal tool result
 	ToolCalls        []chatToolCall `json:"tool_calls,omitempty"`
 	ReasoningContent string         `json:"reasoning_content,omitempty"`
 	ToolCallID       string         `json:"tool_call_id,omitempty"`
+}
+
+// Only an explicitly supplied image URL turns this tool's content into parts.
+// Attachment identifiers are local to the host and stay out of the payload.
+func toolContent(result *llm.ToolResultContent) any {
+	if result.Image == nil || result.Image.URL == "" {
+		return result.Content
+	}
+	return []map[string]any{
+		{"type": "text", "text": result.Content},
+		{"type": "image_url", "image_url": map[string]string{"url": result.Image.URL}},
+	}
 }
 
 type chatTool struct {
@@ -335,16 +347,19 @@ func (d *DeepSeek) buildPayload(req llm.ChatRequest) chatRequest {
 	}
 	for _, m := range req.Messages {
 		cm := chatMessage{Role: string(m.Role)}
+		var text string
 		flush := func() {
-			if cm.Content != "" || cm.ReasoningContent != "" || len(cm.ToolCalls) > 0 {
+			if text != "" || cm.ReasoningContent != "" || len(cm.ToolCalls) > 0 {
+				cm.Content = text
 				messages = append(messages, cm)
 				cm = chatMessage{Role: string(m.Role)}
+				text = ""
 			}
 		}
 		for _, blk := range m.Content {
 			switch blk.Kind {
 			case llm.BlockText:
-				cm.Content += blk.Text
+				text += blk.Text
 			case llm.BlockReasoning:
 				cm.ReasoningContent += blk.Text
 			case llm.BlockToolUse:
@@ -355,7 +370,7 @@ func (d *DeepSeek) buildPayload(req llm.ChatRequest) chatRequest {
 			case llm.BlockToolResult:
 				if blk.ToolResult != nil {
 					flush()
-					messages = append(messages, chatMessage{Role: "tool", ToolCallID: blk.ToolResult.ToolUseID, Content: blk.ToolResult.Content})
+					messages = append(messages, chatMessage{Role: "tool", ToolCallID: blk.ToolResult.ToolUseID, Content: toolContent(blk.ToolResult)})
 				}
 			}
 		}

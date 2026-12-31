@@ -18,6 +18,10 @@ pipeline := tools.NewPipeline().WithTool(tools.NewCurrentTimeTool())
 
 运行 `go run ./examples/agent_loop -timezone America/New_York` 即可[离线体验](../../examples/agent_loop/main.go)。[交互聊天](../../examples/chat/main.go)和[网页问答](../../examples/web_agent/main.go)也已注册该工具，这两个示例会调用真实模型。
 
+## Computer Use
+
+用 [`computeruse`](../../pkg/computeruse) 为指定的 macOS 窗口或隔离浏览器创建会话，再将 `session.Tool()` 注册到流水线。若要向视觉模型发送截图，需单独调用 `session.WithScreenshots(adapter)`。详见 [Computer Use 试跑和 SDK 接入](computer-use.md)。
+
 ## 使用显式策略运行工具
 
 将以下完整程序保存为 `/tmp/omnix-tools-guide.go`，在仓库根目录执行 `go run /tmp/omnix-tools-guide.go`。它先执行一次工具，再通过 pre-execute 中间件拒绝同一工具。

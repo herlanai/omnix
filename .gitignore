@@ -41,3 +41,7 @@ go.work.sum
 docs/*.html
 docs/trace.md
 trace.md
+
+# Local OmniX evaluation credentials and generated reports
+/examples/agent_eval/config.local.json
+/agent-eval-results/

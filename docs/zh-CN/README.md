@@ -26,6 +26,8 @@ go run ./examples/agent_loop
 | --- | --- |
 | [运行时架构](architecture.md) | Turn/Step 执行、事件、投影以及组件职责。 |
 | [运行 Agent](agent.md) | 构造、提交请求、读取结果、取消和关闭。 |
+| [评测 Agent 能力](agent-eval.md) | 离线自检、在线模型评测、失败分析与提示词对照实验。 |
+| [Computer Use](computer-use.md) | 让 Agent 观察并操作隔离的 Chromium 页面或经授权的 macOS 窗口。 |
 | [工作区编程 Agent](coding.md) | 符号定位、批量修改与执行检查。另见 [100 个开源项目调研](../agent-harness-100.md)。 |
 | [项目技能与分阶段任务](skill-orders.md) | 按需加载技能、规划任务、并行执行、验收与重试。 |
 | [工具与执行策略](tools.md) | Schema、注册表、流水线、上下文、审批和沙箱边界。 |

@@ -50,6 +50,8 @@ type ToolResultContent struct {
 	ToolUseID string `json:"toolUseId"`
 	Content   string `json:"content"`
 	IsError   bool   `json:"isError,omitempty"`
+	// Image optionally accompanies this result for vision-capable models.
+	Image *ImageContent `json:"image,omitempty"`
 }
 
 // ImageContent refers to an image URL or attachment.

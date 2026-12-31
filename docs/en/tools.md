@@ -18,6 +18,10 @@ Each call samples the clock once. The result includes `datetime` (RFC 3339), `we
 
 Run the [offline demo](../../examples/agent_loop/main.go) with `go run ./examples/agent_loop -timezone America/New_York`. The [interactive chat](../../examples/chat/main.go) and [web agent](../../examples/web_agent/main.go) also register the clock. Those two examples use a live model.
 
+## Computer Use
+
+Use [`computeruse`](../../pkg/computeruse) to open a session for an authorized macOS window or an isolated browser. Register `session.Tool()` on the pipeline. Screenshot delivery to a vision model requires a separate call to `session.WithScreenshots(adapter)`. The [Computer Use guide](computer-use.md) includes local trials and SDK integration.
+
 ## Run a tool with an explicit policy
 
 Save this complete program as `/tmp/omnix-tools-guide.go`. Run `go run /tmp/omnix-tools-guide.go` from the repository root. It invokes a tool once, then denies the same tool through pre-execute middleware.

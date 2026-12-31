@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniX · {{if eq .Mode "offline"}}离线自检{{else}}Agent 能力评测{{end}}</title>
+<style>
+:root{--ink:#142e30;--muted:#526b70;--faint:#71868a;--edge:#dae5e4;--paper:#fff;--green:#08775c;--accent:#12a27a;--soft:#def5eb;--red:#b13827;--gold:#9b5913}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:#f4f7f7;font:14px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+.wrap{width:min(1170px,92%);margin:auto}
+header{background:var(--paper);border-bottom:1px solid var(--edge)}
+.bar,.row,.controls,.meta,.brand,.chip,.legend,.meterhead,summary,.tabs{display:flex;align-items:center}
+.bar{height:64px;justify-content:space-between}
+.brand{font-size:21px;font-weight:720;letter-spacing:-.7px;gap:10px}
+.brand small{font-size:13px;letter-spacing:.5px;font-weight:500;color:var(--muted);margin-left:7px;border-left:1px solid #cad7d6;padding-left:17px}
+a{color:inherit;text-decoration:none}
+.download{border:1px solid #d5e1e0;display:flex;align-items:center;gap:8px;font-size:13px;font-weight:550;padding:7px 13px;border-radius:8px}
+.download:hover,button:hover{background:#edf5f3}
+main{padding:35px 0 50px}
+.row{justify-content:space-between;gap:15px;flex-wrap:wrap}
+h1,h2,h3,p{margin:0}
+h1{font-size:29px;letter-spacing:-.6px;font-weight:680;line-height:1.3}
+h2{font-size:18px;font-weight:650}
+.chip,.status{font-size:12px;font-weight:600;line-height:1.7;display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:6px;white-space:nowrap}
+.chip{color:#18677a;background:#def0f4;vertical-align:middle;margin-left:12px;letter-spacing:0}
+.chip.live{color:var(--green);background:var(--soft)}
+.chip:before,.status:before,.legend span:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor}
+.meta{gap:10px 18px;color:var(--muted);font-size:13px;flex-wrap:wrap;margin-top:10px;overflow-wrap:anywhere}
+code,.mono,pre,.id{font-family:"SFMono-Regular",Consolas,monospace}
+.meta code{font-size:12px}
+.note{color:var(--muted);font-size:13px;margin-top:9px}
+.warn,.compare{padding:11px 16px;border-radius:8px;margin-top:14px;overflow-wrap:anywhere}
+.warn,.error{color:var(--gold);background:#fff0d9}
+.compare{background:#e5eff5;color:#285774}
+.summary{display:grid;grid-template-columns:350px 1fr;gap:18px;margin:24px 0 30px}
+.panel{border:1px solid var(--edge);background:var(--paper);border-radius:15px;box-shadow:0 2px 3px #0d443904;min-width:0}
+.score{background:#103c3d;border-color:#103c3d;color:white;padding:20px 24px}
+.scoretop{display:flex;align-items:center;gap:24px}
+.ring{position:relative;width:114px;flex-shrink:0}
+.ring svg{display:block;transform:rotate(-90deg);width:100%}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:26px;letter-spacing:-1px}
+.big{font-size:35px;font-weight:600;line-height:1.45;letter-spacing:-1px}
+.big small{font-size:17px;color:#bbd6d3;font-weight:450}
+.scorelabel{font-size:13px;letter-spacing:.5px;color:#d9edeb}
+.legend{gap:12px;white-space:nowrap;font-size:12px;color:#deeceb}
+.legend span:before{margin-right:6px;background:#ff9075;vertical-align:2px}
+.legend span+span:before{background:#fac47d}
+.stats{display:flex;gap:12px;justify-content:space-between;padding-top:15px;border-top:1px solid #ffffff25;margin-top:17px}
+.stats small{display:block;color:#b5cecc;font-size:12px}
+.stats strong{margin-top:3px;display:block;font-size:18px;font-weight:550}
+.groups{padding:20px 25px}
+.groups h2{font-size:15px}
+.meters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 30px;margin-top:16px}
+.meterhead{justify-content:space-between;gap:5px;font-size:13px}
+.meterhead b{font-size:12px;color:var(--muted);font-weight:500}
+progress{display:block;height:5px;width:100%;border:0;appearance:none;border-radius:8px;overflow:hidden;margin-top:6px;background:#e6efed;accent-color:var(--accent)}
+progress::-webkit-progress-bar{background:#e6efed}
+progress::-webkit-progress-value{background:var(--accent);border-radius:8px}
+progress::-moz-progress-bar{background:var(--accent)}
+.dim{color:var(--muted);font-size:12px}
+.controls{justify-content:space-between;gap:12px;margin:15px 0;flex-wrap:wrap}
+.tabs{gap:3px;flex-wrap:wrap}
+button,select,input{font:inherit;color:inherit;font-size:13px;border:1px solid var(--edge);border-radius:8px;background:white;padding:8px 12px;min-height:36px}
+button,select,summary{cursor:pointer}
+button{background:transparent;border:none}
+button[aria-pressed=true]{background:var(--ink);color:white}
+input{width:200px}
+select{max-width:100%}
+.filters{display:flex;gap:8px}
+summary::-webkit-details-marker{display:none}
+.table{overflow:hidden}
+.thead,summary{display:grid;grid-template-columns:36px minmax(230px,1fr) 140px 80px 80px 85px 95px 126px 15px;align-items:center;gap:12px;padding:13px 21px;list-style:none}
+.thead{font-size:12px;color:var(--muted);background:#f9fbfb;font-weight:500}
+details{border-top:1px solid var(--edge)}
+summary{min-height:69px}
+summary:hover,details[open] summary{background:#f5fbf9}
+.status{justify-self:start;color:var(--green);background:#e2f6ed}
+.status.fail{color:var(--red);background:#fde9e5}
+.status.error{color:var(--gold);background:#fff0d9}
+.status small{font-size:11px}
+.id{display:block;font-size:11.5px;color:var(--muted);margin-top:3px}
+summary strong{font-size:14px;font-weight:600}
+summary .num,.thead .num{text-align:right;font-size:13px}
+.chev{display:block;height:8px;width:8px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg)}
+details[open] .chev{transform:rotate(225deg)}
+.detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;padding:20px 24px 26px;background:#fcfefe;border-top:1px solid var(--edge);overflow-wrap:anywhere}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.7;max-height:210px;overflow:auto;padding:10px 12px;margin:6px 0 12px;background:#f0f4f4;border-radius:6px}
+h3{font-size:13px;font-weight:650;margin-bottom:8px}
+.check{margin-bottom:10px}
+.good{color:var(--green)}
+.bad{color:var(--red)}
+.hint{background:#e8f4ef;border-radius:8px;padding:12px 14px;margin:12px 0}
+.hint b{display:block;color:var(--green);font-size:12px;margin-bottom:4px}
+.trace{margin:7px 0}
+.trace code{margin-right:8px}
+footer,#empty{padding:24px 0;color:var(--muted);font-size:12px;text-align:center}
+@media(max-width:1100px){.thead,summary{grid-template-columns:26px minmax(190px,1fr) 105px 58px 58px 60px 72px 98px 10px;gap:9px;padding:13px 15px}.meters{gap:16px}.summary{grid-template-columns:320px 1fr;gap:12px}.groups{padding:20px}.score{padding:20px}.scoretop{gap:16px}}
+@media(max-width:905px){.summary{grid-template-columns:1fr}.score{display:flex;gap:24px;align-items:center;justify-content:space-between}.stats{flex:1;justify-content:space-around;border:0;margin:0;padding:0}.thead,summary{grid-template-columns:minmax(170px,1fr) 112px 56px 66px 100px 12px}.hide{display:none}}
+@media(max-width:640px){main{padding-top:24px}h1{font-size:23px}.brand small,.thead,.category,.num{display:none}.wrap{width:92%}.score{display:block}.stats{border-top:1px solid #ffffff25;padding-top:12px;margin-top:15px;justify-content:space-between}.meters{grid-template-columns:1fr 1fr;gap:16px}.scoretop{justify-content:center;gap:26px}.summary{margin:18px 0 24px}.detail{grid-template-columns:1fr;gap:10px;padding:14px}summary{grid-template-columns:1fr auto 8px;padding:12px}.status{font-size:11px}.filters{width:100%}input{width:0;flex:1}button{padding:6px 8px}.meta{gap:6px 12px}.download{padding:5px 10px}.tabs{gap:1px}.chip{margin-left:8px}.table details:first-of-type{border:0}}
+</style>
+</head>
+<body>
+<header><div class="wrap bar">
+<div class="brand"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#103c3d"/><path d="M5 19l6-11 5 10 6-10" stroke="#6de2b6" stroke-width="3" stroke-linejoin="round" fill="none"/></svg>OmniX <small>Agent 评测</small></div>
+<a class="download" download href="report.json"><svg width="15" height="15" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-linecap="round" stroke-width="1.4"><path d="M8 1v9m-4-4 4 4 4-4M2 11v3h12v-3"/></svg>下载 JSON</a>
+</div></header>
+<main class="wrap">
+<h1>Agent 能力评测<span class="chip {{.Mode}}">{{if eq .Mode "offline"}}离线自检{{else}}真实模型{{end}}</span></h1>
+<div class="meta">{{if .Label}}<b>{{.Label}}</b>{{end}}<code>{{.Model}}</code><span>{{.Started.Format "2006-01-02 15:04:05 MST"}}</span><code>{{.Version}}</code>{{if .Instructions}}<code>提示词 {{.Instructions}}</code>{{end}}</div>
+{{if eq .Mode "offline"}}<p class="note">使用脚本代替模型，结果仅反映工具与评分流程是否正常。使用 <code>-live</code> 评测真实模型。</p>{{end}}
+{{if .Stopped}}<p class="warn">{{.Stopped}} · 已运行 {{len .Results}} / {{.Planned}}</p>{{end}}
+{{if .Baseline}}<div class="compare">基线 {{.Baseline}} · 匹配 {{.Matched}} 项 · 改善 {{.Improved}} 项 · 退步 {{.Regressed}} 项</div>{{end}}
+<section class="summary">
+<div class="panel score">
+<div class="scoretop">
+<div class="ring"><svg viewBox="0 0 116 116"><circle cx="58" cy="58" r="50" fill="none" stroke="#315b5c" stroke-width="10"/><circle cx="58" cy="58" r="50" fill="none" stroke="#65e2b0" stroke-linecap="round" stroke-width="10" pathLength="100" stroke-dasharray="{{pct .Passed .Planned}} 100"/></svg><b>{{pct .Passed .Planned}}%</b></div>
+<div><div class="scorelabel">{{if eq .Mode "offline"}}自检通过{{else}}评测通过{{end}}</div><div class="big">{{.Passed}} <small>/ {{.Planned}}</small></div><div class="legend"><span>未通过 {{.Failed}}</span><span>错误 {{.Errors}}</span></div></div>
+</div>
+<div class="stats">
+<div><small>用时</small><strong>{{duration .DurationMS}}</strong></div>
+<div><small>{{if eq .Mode "offline"}}模拟请求{{else}}模型请求{{end}}</small><strong>{{.Requests}}</strong></div>
+<div><small>工具调用</small><strong>{{.ToolCalls}}</strong></div>
+<div title="输入 {{.InputTokens}} · 输出 {{.OutputTokens}} · 缓存命中 {{.CacheHits}}"><small>Token</small><strong>{{if eq .Mode "offline"}}—{{else}}{{add .InputTokens .OutputTokens}}{{end}}</strong></div>
+</div></div>
+<div class="panel groups"><div class="row"><h2>能力分布</h2><span class="dim">通过 / 已运行</span></div>
+<div class="meters">{{range .Groups}}<div><div class="meterhead">{{.Name}} <b>{{.Passed}} / {{.Total}}</b></div><progress max="{{.Total}}" value="{{.Passed}}"></progress></div>{{end}}</div>
+</div></section>
+<div class="row"><h2>用例明细</h2><span class="dim" id="count">共 {{len .Results}} 项</span></div>
+<div class="controls">
+<div class="tabs"><button data-status="all" aria-pressed="true">全部 {{len .Results}}</button><button data-status="pass" aria-pressed="false">通过 {{.Passed}}</button><button data-status="fail" aria-pressed="false">未通过 {{.Failed}}</button><button data-status="error" aria-pressed="false">错误 {{.Errors}}</button>{{if .Baseline}}<button data-status="regress" aria-pressed="false">退步 {{.Regressed}}</button>{{end}}</div>
+<div class="filters"><select id="group" aria-label="筛选能力"><option value="">全部能力</option>{{range .Groups}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select><input type="search" id="query" placeholder="搜索用例名称或 ID" aria-label="搜索用例"></div>
+</div>
+<div class="panel table">
+<div class="thead"><span class="hide">#</span><span>任务</span><span class="category">能力</span><span class="num hide">请求</span><span class="num">工具</span><span class="num hide">Token</span><span class="num">耗时</span><span>结果</span><span></span></div>
+{{range $i,$v:=.Results}}
+<details data-status="{{.Status}}" data-group="{{.Category}}" data-prev="{{.Previous}}">
+<summary><span class="dim hide">{{printf "%02d" (add $i 1)}}</span><div><strong>{{.Title}}</strong><span class="id">{{.ID}} · #{{.Trial}}</span></div>
+<span class="category">{{category .Category}}</span><span class="num hide">{{.Requests}}</span><span class="num">{{len .Trace}}</span>
+<span class="num hide">{{if eq $.Mode "offline"}}—{{else}}{{add .InputTokens .OutputTokens}}{{end}}</span><span class="num">{{duration .DurationMS}}</span>
+<span class="status {{.Status}}">{{status .Status}}{{if and (eq .Previous "pass") (eq .Status "fail")}} ↓{{else if and (eq .Previous "fail") (eq .Status "pass")}} ↑{{end}}</span><span class="chev"></span></summary>
+<div class="detail"><div><h3>用户任务</h3>{{range .Prompts}}<pre>{{.}}</pre>{{end}}
+<h3>实际回答</h3>{{range .Answers}}<pre>{{.}}</pre>{{else}}<p class="dim">没有完成的回答</p>{{end}}
+{{if .Trace}}<h3>工具轨迹</h3>{{range .Trace}}<div class="trace"><code>{{.Tool}}</code><span class="dim">轮次 {{.Turn}} · 步骤 {{.Step}}</span> {{if .Failed}}<b class="bad">失败</b>{{end}}<pre>{{.Input}}{{if .Output}}
+→ {{.Output}}{{end}}</pre></div>{{end}}{{end}}</div>
+<div><h3>验收依据</h3>{{if .Error}}<p class="warn">{{.Error}}</p>{{end}}
+{{range .Checks}}<div class="check"><b class="{{if .Pass}}good{{else}}bad{{end}}">{{if .Pass}}✓{{else}}✕{{end}} {{.Name}}</b><p>{{.Detail}}</p></div>{{end}}
+<div class="hint"><b>{{if eq .Status "error"}}排查建议{{else}}改进建议{{end}}</b>{{if eq .Status "error"}}先检查模型权限、可用额度、超时或请求限制，再重测此项。{{else}}{{.Hint}}{{end}}</div>
+{{if $.Baseline}}<p>基线结果 · {{status .Previous}}</p>{{end}}
+{{if eq $.Mode "live"}}<p class="dim">输入 {{.InputTokens}} · 输出 {{.OutputTokens}} · 缓存命中 {{.CacheHits}}</p>{{end}}
+</div></div>
+</details>
+{{end}}
+<p id="empty" hidden>没有符合条件的用例</p>
+</div>
+<footer>每项须通过全部验收条件。总通过率以计划执行次数为分母。较长的回答和工具记录仅展示摘要。</footer>
+</main>
+<script>
+const items = [...document.querySelectorAll('details')], buttons = document.querySelectorAll('.tabs button');
+const query = document.querySelector('#query'), group = document.querySelector('#group');
+let statusFilter = 'all';
+function filter(){
+  let n = 0;
+  for(const row of items){
+    const d = row.dataset;
+    const fits = statusFilter === 'all' || statusFilter === d.status || (statusFilter === 'regress' && d.prev === 'pass' && d.status === 'fail');
+    row.hidden = !fits || (group.value && d.group !== group.value) || !row.querySelector('summary').textContent.toLowerCase().includes(query.value.trim().toLowerCase());
+    if(!row.hidden) n++;
+  }
+  document.querySelector('#count').textContent = '显示 '+n+' / '+items.length+' 项';
+  document.querySelector('#empty').hidden = n !== 0;
+}
+for (const btn of buttons) btn.onclick = () => {
+  statusFilter = btn.dataset.status;
+  for (const b of buttons) b.setAttribute('aria-pressed',String(b === btn));
+  filter();
+};
+group.onchange = filter;
+query.oninput = filter;
+</script>
+</body></html>

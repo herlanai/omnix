@@ -100,6 +100,21 @@ go run ./examples/skill_order
 
 两个 Agent 并行读取客户端和服务端代码。宿主核对引用的文件和行号后，第三个没有文件访问权限的 Agent 比对接口路径。示例可离线运行。模型规划、工具授权和失败重试见[项目技能与分阶段任务](docs/zh-CN/skill-orders.md)。
 
+### 评测 Agent 能力
+
+运行 `go run ./examples/agent_eval -chat`，打开[本地对话页](http://127.0.0.1:7820/)。可以直接提问，也可以从 21 道题里选一题运行，查看工具调用和评分结果。首次构建使用 Node.js 24 和 pnpm 10。选择离线演示不会消耗 API 额度。
+
+OmniX 内置 [Computer Use](docs/zh-CN/computer-use.md)，支持隔离浏览器和 macOS 指定窗口。安装 Google Chrome 或 Playwright Chromium 后，打开[浏览器测试页](http://127.0.0.1:7820/?tool=computer_use)，点击**离线试跑**即可查看实际操作与截图。要测试 Mac 桌面，先运行 `go run ./examples/computer_use` 检查权限。
+
+批量测试可先列出题目，再离线自检。
+
+```sh
+go run ./examples/agent_eval -list
+go run ./examples/agent_eval
+```
+
+在 `examples/agent_eval/config.local.json` 填写 `app_key` 后，可以在对话页使用 DeepSeek，也可以运行 `go run ./examples/agent_eval -live -suite smoke`。两种在线调用都会产生费用。配置、全量测试、失败分析和改进前后对比见[评测指南](docs/zh-CN/agent-eval.md)。
+
 ### 体验 DeepSeek 适配器
 
 聊天示例会发起真实 API 请求，需要提供自己的凭证：
@@ -142,6 +157,7 @@ Agent turn / step loop <----> LLM adapter
 | 编程 | [`coding`](pkg/coding) | 编程任务、符号定位、批量补丁、版本校验与测试反馈 |
 | 模型访问 | [`llm`](pkg/llm)、[`provider_deepseek`](pkg/llm/provider_deepseek) | 适配器接口、流式响应、用量、错误分类 |
 | 工具 | [`tools`](pkg/tools)、[`approval`](pkg/approval)、[`sandbox`](pkg/sandbox) | 参数 Schema、中间件、访问决策、执行约束 |
+| Computer Use | [`computeruse`](pkg/computeruse)、[`browser`](pkg/computeruse/browser) | macOS 窗口和隔离 Chromium 的截图、键鼠操作与授权 |
 | 规划 | [`goal`](pkg/goal)、[`todo`](pkg/todo)、[`plan`](pkg/plan)、[`skills`](pkg/skills) | 目标状态、待办、计划模式、技能发现 |
 | 存储 | [`persistence`](pkg/persistence)、[`sqlite`](pkg/persistence/sqlite)、[`storage`](pkg/storage) | JSONL、SQLite/FTS5、作用域存储 |
 | 编排 | [`subagent`](pkg/subagent)、[`workflow`](pkg/workflow)、[`mcp`](pkg/mcp) | 子代理接口、工作流、MCP 工具桥接 |
@@ -158,6 +174,9 @@ Agent turn / step loop <----> LLM adapter
 | `go run ./examples/coding` | [编程示例](examples/coding)在临时目录复现失败、修复两个文件并重新测试 |
 | `go run ./examples/harness` | [离线示例](examples/harness/main.go)演示限流重试、并发查询、切换模型与汇总结果 |
 | `go run ./examples/agent_loop` | 使用脚本化适配器完成模型请求、工具执行和轮次结束 |
+| `go run ./examples/agent_eval` | [Agent 评测](docs/zh-CN/agent-eval.md)，生成 HTML 和 JSON 报告。加 `-live` 调用 DeepSeek |
+| `go run ./examples/agent_eval -chat` | [本地对话页](http://127.0.0.1:7820/)，支持自由提问、单题评测和 Computer Use |
+| `go run ./examples/computer_use` | [Mac 桌面权限自检](docs/zh-CN/computer-use.md)，加 `-test-textedit` 在空白文档中试用中文输入 |
 | `go run ./examples/usage` | SDK 组件与 JSONL 持久化 |
 | `go run ./examples/todo` | 待办写入与状态派生 |
 | `go run ./examples/workflow` | 串行与并行编排 |

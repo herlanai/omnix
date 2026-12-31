@@ -100,6 +100,21 @@ go run ./examples/skill_order
 
 Two agents read client and server code in parallel. The host verifies their citations before a reviewer compares the routes without file access. This demo runs offline. See [project skills and multi-stage orders](docs/en/skill-orders.md) for model planning, tool permissions and retrying failed stages.
 
+### Evaluate agent behavior
+
+For an interactive test, run `go run ./examples/agent_eval -chat` and open [the local chat page](http://127.0.0.1:7820/). Ask a question or run any of the 21 cases to inspect tool calls and grading checks. The first build uses Node.js 24 and pnpm 10. Select the offline demo to try it without API charges.
+
+Built-in [Computer Use](docs/en/computer-use.md) supports an isolated browser and a selected macOS window. With Google Chrome or Playwright Chromium installed, open the [browser exercise](http://127.0.0.1:7820/?tool=computer_use) and select **离线试跑** to review actions and screenshots. For macOS, run `go run ./examples/computer_use` to check permissions first.
+
+For a batch run, list the cases and check the suite offline.
+
+```sh
+go run ./examples/agent_eval -list
+go run ./examples/agent_eval
+```
+
+Set `app_key` in `examples/agent_eval/config.local.json` to use DeepSeek in the chat page or run `go run ./examples/agent_eval -live -suite smoke`. Both use paid API calls. The [evaluation guide](docs/en/agent-eval.md) covers setup, full runs, failure analysis and comparisons against an earlier report.
+
 ### Try the DeepSeek adapter
 
 The chat example makes live API requests and requires your own credentials:
@@ -142,6 +157,7 @@ A turn can contain several model/tool steps. Events preserve what happened, proj
 | Coding | [`coding`](pkg/coding) | Coding tasks, declaration lookup, batch edits, version checks and test feedback |
 | Model access | [`llm`](pkg/llm), [`provider_deepseek`](pkg/llm/provider_deepseek) | Adapter contract, streaming, usage, failure classification |
 | Tools | [`tools`](pkg/tools), [`approval`](pkg/approval), [`sandbox`](pkg/sandbox) | Schemas, middleware, access decisions, execution confinement |
+| Computer Use | [`computeruse`](pkg/computeruse), [`browser`](pkg/computeruse/browser) | Screenshots, mouse and keyboard input, and authorization for macOS windows and isolated Chromium |
 | Planning | [`goal`](pkg/goal), [`todo`](pkg/todo), [`plan`](pkg/plan), [`skills`](pkg/skills) | Goal state, task lists, plan mode, skill discovery |
 | Storage | [`persistence`](pkg/persistence), [`sqlite`](pkg/persistence/sqlite), [`storage`](pkg/storage) | JSONL, SQLite/FTS5, scoped storage |
 | Composition | [`subagent`](pkg/subagent), [`workflow`](pkg/workflow), [`mcp`](pkg/mcp) | Child-agent interfaces, orchestration, MCP tool bridging |
@@ -158,6 +174,9 @@ Run each command from the repository root.
 | `go run ./examples/coding` | [Coding example](examples/coding) with a failing test, a two-file repair and a passing rerun |
 | `go run ./examples/harness` | [Offline example](examples/harness/main.go) with a rate-limit retry, parallel lookups and a model switch |
 | `go run ./examples/agent_loop` | Model requests, tool execution, and turn completion with a scripted adapter |
+| `go run ./examples/agent_eval` | [Agent evaluation](docs/en/agent-eval.md) with HTML and JSON reports. Use `-live` for DeepSeek |
+| `go run ./examples/agent_eval -chat` | [Local chat page](http://127.0.0.1:7820/) for conversations, individual graded cases and Computer Use |
+| `go run ./examples/computer_use` | [Check Mac permissions](docs/en/computer-use.md). Add `-test-textedit` for a local Unicode typing trial in a blank document |
 | `go run ./examples/usage` | SDK components and JSONL persistence |
 | `go run ./examples/todo` | Todo writes and derived state |
 | `go run ./examples/workflow` | Sequential and parallel orchestration |
